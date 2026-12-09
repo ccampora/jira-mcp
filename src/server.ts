@@ -13,12 +13,7 @@ import { registerAllTools } from "./tools/index.js";
 import { logger } from "./logger.js";
 import { loadRequestConfig } from "./http-config.js";
 import { isHttpRequestAuthorized, loadHttpAccessToken } from "./http-auth.js";
-import {
-  requestClients,
-  requestScopedConfluenceClient,
-  requestScopedJiraClient,
-  type RequestClients,
-} from "./request-context.js";
+import type { RequestClients } from "./request-context.js";
 
 function createClients(config: AppConfig): RequestClients {
   const authProvider = createAuthProvider(config);
@@ -77,34 +72,21 @@ async function startHttpServer(): Promise<void> {
     throw new Error(`PORT must be an integer between 1 and 65535 (received ${process.env.PORT})`);
   }
 
-  const confluenceEnabled = !!process.env.CONFLUENCE_BASE_URL;
-  const server = createMcpServer(
-    requestScopedJiraClient,
-    confluenceEnabled ? requestScopedConfluenceClient : undefined,
-  );
-  const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-  });
-  await server.connect(transport);
+  const handleMcpRequest = async (req: IncomingMessage, res: ServerResponse) => {
+    const config = loadRequestConfig(req);
+    const clients = createClients(config);
+    const server = createMcpServer(clients.jira, clients.confluence);
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+    });
 
-  let postRequestQueue = Promise.resolve();
-  const handleMcpRequest = (req: IncomingMessage, res: ServerResponse) => {
-    const handle = () => {
-      const config = loadRequestConfig(req);
-      const clients = createClients(config);
-      return requestClients.run(clients, () => transport.handleRequest(req, res));
-    };
+    res.on("close", () => {
+      void transport.close();
+      void server.close();
+    });
 
-    if (req.method !== "POST") {
-      return handle();
-    }
-
-    const result = postRequestQueue.then(handle, handle);
-    postRequestQueue = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
+    await server.connect(transport);
+    await transport.handleRequest(req, res);
   };
 
   const httpServer = createServer(async (req, res) => {
