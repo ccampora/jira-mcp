@@ -89,7 +89,7 @@ test("combined credentials work without server-side tokens and split only at the
   assert.equal(config.JIRA_CLOUD_API_TOKEN, "placeholder,token");
 });
 
-test("Confluence combined credentials are explicit, independent, and never inherited from Jira", () => {
+test("Confluence combined credentials are independent and not inherited from Jira by default", () => {
   const headers = {
     "x-atlassian-credentials": "jira@example.com,placeholder-jira-token",
     "x-confluence-credentials": "wiki@example.com,placeholder-wiki-token",
@@ -110,6 +110,49 @@ test("Confluence combined credentials are explicit, independent, and never inher
     "x-confluence-credentials": headers["x-confluence-credentials"],
   }), { ...cloudEnv, CONFLUENCE_BASE_URL: env.CONFLUENCE_BASE_URL });
   assert.equal(wikiOnly.JIRA_CLOUD_API_TOKEN, cloudEnv.JIRA_CLOUD_API_TOKEN);
+});
+
+test("HTTP credential reuse follows each request's Jira identity and permits explicit Confluence overrides", () => {
+  const env = {
+    ...cloudEnv,
+    CONFLUENCE_BASE_URL: "https://example.atlassian.net/wiki",
+    CONFLUENCE_USE_JIRA_CREDENTIALS: "true",
+  };
+  for (const headers of [
+    { "x-atlassian-credentials": "first@example.com,placeholder-first" },
+    { "x-jira-cloud-email": "second@example.com", "x-jira-cloud-api-token": "placeholder-second" },
+  ]) {
+    const config = loadRequestConfig(request(headers), env);
+    assert.equal(createConfluenceAuthProvider(config).getAuthHeader(), createAuthProvider(config).getAuthHeader());
+    for (const overrides of [
+      { "x-confluence-credentials": "wiki@example.com,placeholder-wiki" },
+      { "x-confluence-cloud-email": "wiki@example.com", "x-confluence-cloud-api-token": "placeholder-wiki" },
+    ]) {
+      const explicit = loadRequestConfig(request({ ...headers, ...overrides }), env);
+      assert.equal(createConfluenceAuthProvider(explicit).getAuthHeader(),
+        `Basic ${Buffer.from("wiki@example.com:placeholder-wiki").toString("base64")}`);
+    }
+    const shared = loadRequestConfig(request(headers), {
+      ...env, CONFLUENCE_CLOUD_EMAIL: "shared-wiki@example.com", CONFLUENCE_CLOUD_API_TOKEN: "placeholder-shared-wiki",
+    });
+    assert.equal(createConfluenceAuthProvider(shared).getAuthHeader(),
+      `Basic ${Buffer.from("shared-wiki@example.com:placeholder-shared-wiki").toString("base64")}`);
+  }
+  const defaults = loadRequestConfig(request({}), env);
+  assert.equal(createConfluenceAuthProvider(defaults).getAuthHeader(), createAuthProvider(defaults).getAuthHeader());
+  const headerOnly = {
+    JIRA_BASE_URL: cloudEnv.JIRA_BASE_URL,
+    CONFLUENCE_BASE_URL: env.CONFLUENCE_BASE_URL,
+    CONFLUENCE_USE_JIRA_CREDENTIALS: "true",
+  };
+  const config = loadRequestConfig(request({ "x-atlassian-credentials": "user@example.com,placeholder-user" }), headerOnly);
+  assert.equal(createConfluenceAuthProvider(config).getAuthHeader(), createAuthProvider(config).getAuthHeader());
+  for (const header of ["x-confluence-cloud-email", "x-confluence-cloud-api-token"]) {
+    assert.throws(() => loadRequestConfig(request({ [header]: "placeholder" }), env), /supplied together/);
+  }
+  assert.throws(() => loadRequestConfig(request({ "x-confluence-use-jira-credentials": "true" }), {
+    ...env, CONFLUENCE_USE_JIRA_CREDENTIALS: undefined,
+  }), /CONFLUENCE_CLOUD_EMAIL is required/);
 });
 
 test("malformed and repeated combined credentials are rejected without exposing secrets or falling back", () => {

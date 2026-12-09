@@ -14,6 +14,8 @@ const envSchema = z.object({
     .transform((value) => value === "true"),
   CONFLUENCE_DEPLOYMENT: z.literal("cloud").default("cloud"),
   CONFLUENCE_BASE_URL: z.string().url("CONFLUENCE_BASE_URL must be a valid URL").optional(),
+  CONFLUENCE_USE_JIRA_CREDENTIALS: z.enum(["true", "false"]).default("false")
+    .transform((value) => value === "true"),
   CONFLUENCE_CLOUD_EMAIL: z.string().email("CONFLUENCE_CLOUD_EMAIL must be a valid email address").optional(),
   CONFLUENCE_CLOUD_API_TOKEN: z.string().trim().min(1, "CONFLUENCE_CLOUD_API_TOKEN must not be empty").optional(),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
@@ -34,11 +36,16 @@ const envSchema = z.object({
   }
   const confluenceConfigured = data.CONFLUENCE_BASE_URL !== undefined
     || data.CONFLUENCE_CLOUD_EMAIL !== undefined
-    || data.CONFLUENCE_CLOUD_API_TOKEN !== undefined;
+    || data.CONFLUENCE_CLOUD_API_TOKEN !== undefined
+    || data.CONFLUENCE_USE_JIRA_CREDENTIALS;
   if (confluenceConfigured) {
+    const reuseJiraCredentials = data.CONFLUENCE_USE_JIRA_CREDENTIALS
+      && data.CONFLUENCE_CLOUD_EMAIL === undefined
+      && data.CONFLUENCE_CLOUD_API_TOKEN === undefined;
     for (const field of [
       "CONFLUENCE_BASE_URL", "CONFLUENCE_CLOUD_EMAIL", "CONFLUENCE_CLOUD_API_TOKEN",
     ] as const) {
+      if (reuseJiraCredentials && field !== "CONFLUENCE_BASE_URL") continue;
       if (!data[field]) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,

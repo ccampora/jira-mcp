@@ -11,17 +11,18 @@ import { registerConfluenceCreatePageTool } from "./create-page.js";
 import { registerConfluenceUpdatePageTool } from "./update-page.js";
 
 /**
- * Registers every Confluence MCP tool. Only called when Confluence support is
- * enabled (CONFLUENCE_BASE_URL configured).
+ * Always advertises page retrieval and search. Other existing tools require a
+ * configured connection.
  */
 export function registerConfluenceTools(
   server: McpServer,
-  client: ConfluenceClient,
+  client?: ConfluenceClient,
 ): void {
-  registerConfluenceCurrentUserTool(server, client);
-  registerConfluenceGetSpacesTool(server, client);
   registerConfluenceSearchTool(server, client);
   registerConfluenceGetPageTool(server, client);
+  if (!client) return;
+  registerConfluenceCurrentUserTool(server, client);
+  registerConfluenceGetSpacesTool(server, client);
   registerConfluenceGetPageByTitleTool(server, client);
   registerConfluenceGetPageCommentsTool(server, client);
   registerConfluenceCreatePageTool(server, client);

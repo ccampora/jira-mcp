@@ -237,8 +237,10 @@ Migration behavior:
   equivalent legacy Confluence credentials. Their presence is rejected.
 - Both products support Cloud only, including when deployment selectors are
   omitted. `datacenter` is rejected.
-- Explicit Cloud email/API-token credentials are required; no legacy
-  username/password alias or cross-product credential fallback is accepted.
+- Cloud email/API-token credentials are required; no legacy username/password
+  alias is accepted. Confluence can reuse Jira credentials only with
+  `CONFLUENCE_USE_JIRA_CREDENTIALS=true` and an explicit Confluence base URL;
+  otherwise it requires its own pair. Explicit Confluence pairs take precedence.
 - OAuth configuration is not implemented; section 5 describes a future option.
 - Never log tokens, authorization headers, OAuth codes, or refresh tokens.
 - HTTP mode supports `X-Jira-Deployment`, `X-Jira-Cloud-Email`, and

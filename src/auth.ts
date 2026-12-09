@@ -44,8 +44,14 @@ export function createAuthProvider(config: AppConfig): AuthProvider {
 }
 
 export function createConfluenceAuthProvider(config: AppConfig): AuthProvider {
-  if (config.CONFLUENCE_CLOUD_EMAIL && config.CONFLUENCE_CLOUD_API_TOKEN) {
+  if (config.CONFLUENCE_CLOUD_EMAIL !== undefined || config.CONFLUENCE_CLOUD_API_TOKEN !== undefined) {
+    if (!config.CONFLUENCE_CLOUD_EMAIL || !config.CONFLUENCE_CLOUD_API_TOKEN) {
+      throw new Error("Confluence Cloud requires CONFLUENCE_CLOUD_EMAIL and CONFLUENCE_CLOUD_API_TOKEN together.");
+    }
     return new BasicAuthProvider(config.CONFLUENCE_CLOUD_EMAIL, config.CONFLUENCE_CLOUD_API_TOKEN);
   }
-  throw new Error("Confluence Cloud requires CONFLUENCE_CLOUD_EMAIL and CONFLUENCE_CLOUD_API_TOKEN.");
+  if (config.CONFLUENCE_USE_JIRA_CREDENTIALS) {
+    return createAuthProvider(config);
+  }
+  throw new Error("Confluence Cloud requires CONFLUENCE_CLOUD_EMAIL and CONFLUENCE_CLOUD_API_TOKEN, or opt in with CONFLUENCE_USE_JIRA_CREDENTIALS=true.");
 }

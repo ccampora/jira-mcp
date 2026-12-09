@@ -41,6 +41,34 @@ test("Confluence requires its own complete configuration without exposing secret
   }
 });
 
+test("Confluence reuse requires explicit opt-in, a safe URL and atomic override credentials", () => {
+  const env = {
+    ...jiraCloud, CONFLUENCE_BASE_URL: wikiCloud.CONFLUENCE_BASE_URL,
+    CONFLUENCE_USE_JIRA_CREDENTIALS: "true",
+  };
+  assert.doesNotThrow(() => loadConfig(env));
+  assert.throws(() => loadConfig({ ...env, CONFLUENCE_USE_JIRA_CREDENTIALS: "false" }),
+    /CONFLUENCE_CLOUD_EMAIL is required/);
+  assert.throws(() => loadConfig({ ...env, CONFLUENCE_BASE_URL: undefined }),
+    /CONFLUENCE_BASE_URL is required/);
+  assert.throws(() => loadConfig({ ...env, CONFLUENCE_BASE_URL: "http://example.atlassian.net/wiki" }),
+    /HTTPS base URL/);
+  for (const value of ["yes", "1", "TRUE", ""]) {
+    assert.throws(() => loadConfig({ ...env, CONFLUENCE_USE_JIRA_CREDENTIALS: value }),
+      /CONFLUENCE_USE_JIRA_CREDENTIALS/);
+  }
+  for (const field of ["CONFLUENCE_CLOUD_EMAIL", "CONFLUENCE_CLOUD_API_TOKEN"] as const) {
+    assert.throws(() => loadConfig({ ...env, ...wikiCloud, [field]: undefined }),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.ok(error.message.includes(field));
+        assert.ok(!error.message.includes(wikiCloud.CONFLUENCE_CLOUD_API_TOKEN));
+        assert.ok(!error.message.includes(jiraCloud.JIRA_CLOUD_API_TOKEN));
+        return true;
+      });
+  }
+});
+
 test("Confluence requires safe HTTPS /wiki URLs and strict TLS", () => {
   for (const base of [
     "http://example.com/wiki", "https://example.com", "https://example.com/wiki?x=y",

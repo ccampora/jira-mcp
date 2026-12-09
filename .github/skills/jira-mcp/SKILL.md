@@ -15,11 +15,16 @@ below are logical names; a host may display them with a server prefix.
 
 1. Identify the requested project, issues, dates, and intended action. If the
    target or a consequential write is ambiguous, clarify before proceeding.
-2. Discover the available tools. Confluence tools are optional. Do not pretend
-   a missing tool exists or replace it with an invented REST/API operation.
+2. Discover the available tools. Confluence page retrieval/search are always
+   advertised by current builds but require an independent connection; other
+   Confluence tools are optional. A missing tool can indicate an older build or
+   cached catalog, not denied access. Do not invent missing tools or API calls.
 3. When identity or site matters, call `server_info` and `get_current_user`.
    `currentUser()` means the account authenticated to MCP, not necessarily the
    person chatting. Verify Confluence separately with its current-user tool.
+   `CONFLUENCE_USE_JIRA_CREDENTIALS=true` opts in to reusing effective Jira
+   credentials only when no explicit Confluence pair is configured; it does not
+   grant Confluence permissions or require switching a working site URL.
 4. Read before writing. Discover actual fields, option IDs, transitions, and
    link types rather than guessing. IDs may differ between Cloud sites.
 5. Show the proposed target and changes and obtain confirmation for bulk
@@ -83,7 +88,7 @@ must have a verified schema and their result must be read back.
 | `confluence_get_current_user` | No inputs. Verify the separate Confluence identity. |
 | `confluence_get_spaces` | Optional `limit` (default 25, maximum 200). Discover visible space keys. |
 | `confluence_search` | `cql`, optional `limit` (default 25, maximum 100). Search content; this is CQL, not JQL. |
-| `confluence_get_page` | `pageId`, optional `format`: `storage` (default) or `view`. |
+| `confluence_get_page` | `pageId` (numeric ID or full remote-link URL), optional `format`: `storage` (default) or `view`. |
 | `confluence_get_page_by_title` | `spaceKey`, exact `title`. Read matching pages; do not assume the first is always the intended page. |
 | `confluence_get_page_comments` | `pageId`. Cloud returns footer comments, not inline comments. |
 | `confluence_create_page` | `spaceKey`, `title`, `bodyStorage`; optional `parentId`. |
@@ -110,8 +115,10 @@ creation accepts up to 1,000 inputs and sends native batches of 50. Bulk update
 accepts up to 500 distinct issue keys, using one request per issue.
 
 Cloud projects/comments are automatically paged with 10,000-item and
-1,000-page safety bounds. Confluence Cloud spaces/CQL follow cursor pages to
-the requested limit; these tool inputs do not expose a continuation cursor.
+1,000-page safety bounds. Confluence Cloud spaces follow cursor pages; CQL
+follows cursor or offset pages to the requested limit and returns `hasMore`
+when further results may exist, plus URLs and rendered-content excerpts.
+These tool inputs do not expose a continuation cursor.
 Other Confluence collections have safety bounds. Never call a capped list an
 exhaustive site inventory.
 
@@ -228,8 +235,10 @@ and the resulting link.
 
 ### Read or update linked Confluence pages
 
-1. Call `get_issue_remote_links`; extract `pageId` from `?pageId=<ID>` or the
-   Cloud `/pages/<ID>/` URL segment. If a short link has no ID, resolve the
+1. Call `get_issue_remote_links`; pass a full `?pageId=<ID>` or
+   `/spaces/<space>/pages/<ID>/...` URL as `pageId`, or extract its numeric ID.
+   The URL must refer to the configured site; it is parsed, never fetched.
+   If a short link has no ID, resolve the
    intended page through available Confluence search/title tools.
 2. Use `confluence_get_page` with `format: "view"` for reading rendered content;
    use `"storage"` before editing. Page bodies are XHTML, not Markdown or ADF.

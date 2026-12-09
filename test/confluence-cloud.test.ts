@@ -241,6 +241,59 @@ test("Cloud collection pagination honors limits and rejects unsafe continuation 
   assert.equal(spaceRequests, 2);
 });
 
+test("CQL cursor pagination preserves the query, bounds results and rejects repeated cursors", async () => {
+  for (const repeated of [false, true]) {
+    const cursors: (string | null)[] = [];
+    await withCloudApi("/ex/confluence/site-id/wiki", (req, res, baseUrl) => {
+      const url = new URL(req.url ?? "", baseUrl);
+      const cursor = url.searchParams.get("cursor");
+      cursors.push(cursor);
+      assert.equal(url.searchParams.get("cql"), "type = page");
+      assert.equal(url.searchParams.get("expand"), "space,version");
+      assert.equal(url.searchParams.get("limit"), cursor ? "2" : "3");
+      if (cursor) assert.equal(url.searchParams.has("start"), false);
+      json(res, {
+        results: [{ id: cursor ? "2" : "1", title: cursor ? "Second" : "First" }],
+        _links: {
+          ...(cursor ? {} : { base: "https://example.atlassian.net/wiki" }),
+          ...(!cursor || repeated ? { next: `${url.pathname}?cursor=next%2Btoken` } : {}),
+        },
+      });
+    }, async (client) => {
+      if (repeated) {
+        await assert.rejects(client.search({ cql: "type = page", limit: 3 }), /repeated.*cursor/);
+      } else {
+        const result = await client.search({ cql: "type = page", limit: 3 });
+        assert.deepEqual(result.results.map(({ id }) => id), ["1", "2"]);
+        assert.equal(result.hasMore, false);
+        assert.equal(client.getPageUrl(result.results[0], result._links?.base),
+          "https://example.atlassian.net/wiki/pages/viewpage.action?pageId=1");
+        assert.equal(client.getPageUrl({ id: "1", _links: { base: "https://api.atlassian.com/ex/confluence/site-id/wiki" } }),
+          null, "never return an API gateway as a browser URL");
+        assert.equal(client.getPageUrl({ _links: { webui: "https://example.atlassian.net/wiki/spaces/ENG/pages/1" } }),
+          "https://example.atlassian.net/wiki/spaces/ENG/pages/1");
+        assert.equal(client.getPageUrl({ _links: { base: "https://example.atlassian.net/wiki", webui: "/wiki/spaces/ENG/pages/1" } }),
+          "https://example.atlassian.net/wiki/spaces/ENG/pages/1");
+      }
+    });
+    assert.deepEqual(cursors, [null, "next+token"]);
+  }
+  let requests = 0;
+  await withCloudApi("/wiki", (req, res) => {
+    requests++;
+    const url = new URL(req.url ?? "", "http://localhost");
+    assert.equal(Number(url.searchParams.get("limit")), requests === 1 ? 3 : 1);
+    json(res, { results: [{ id: "1", title: "One" }, { id: "2", title: "Two" }],
+      _links: { next: `${url.pathname}?cursor=${requests}` } });
+  }, async (client) => {
+    const result = await client.search({ cql: "type = page", limit: 3 });
+    assert.equal(result.results.length, 3);
+    assert.equal(result.hasMore, true);
+    await assert.rejects(client.search({ cql: "type = page", limit: 101 }), /between 1 and 100/);
+  });
+  assert.equal(requests, 2);
+});
+
 test("Cloud retries bounded 429 responses, validates JSON success bodies, and redacts auth errors", async () => {
   let meAttempts = 0;
   let unavailableAttempts = 0;

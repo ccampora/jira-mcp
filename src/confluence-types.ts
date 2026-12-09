@@ -61,6 +61,7 @@ export interface ConfluenceContent {
 
 export interface ConfluenceContentArray {
   results: ConfluenceContent[];
+  hasMore?: boolean;
   start?: number;
   limit?: number;
   size?: number;

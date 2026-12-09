@@ -11,10 +11,10 @@ export function registerGetIssueTool(server: McpServer, client: JiraClient): voi
       title: "Get Issue",
       description:
         "Fetches details for a single issue using Jira Cloud v3: summary, description, status, comments, labels, and assignee. Descriptions/comments include readable text and raw ADF.\n\n" +
-        "Confluence access: linked pages are NOT issue fields. Use REMOTE LINKS to discover them. Optional Confluence Cloud tools use independently configured credentials; page IDs may occur in /wiki/spaces/<key>/pages/<ID>/... URLs. To read linked content, an agent should:\n" +
+        "Confluence access: linked pages are NOT issue fields. Use REMOTE LINKS to discover them. Confluence Cloud requires explicit credentials or CONFLUENCE_USE_JIRA_CREDENTIALS=true; page IDs may occur in /wiki/spaces/<key>/pages/<ID>/... URLs. To read linked content, an agent should:\n" +
         "  1. Call `get_issue_remote_links` with the same issueKey to list linked Confluence pages (each entry has a `url` like .../pages/viewpage.action?pageId=<ID>).\n" +
-        "  2. Extract the numeric `pageId` from the query parameter or Cloud /pages/<ID>/ URL segment.\n" +
-        "  3. Call `confluence_get_page` with that pageId and `format: \"view\"` to get readable, server-rendered content (use `format: \"storage\"` for the raw source). These Confluence tools are available when CONFLUENCE_BASE_URL is configured.\n" +
+        "  2. Use the full Confluence URL or extract its numeric pageId.\n" +
+        "  3. Call `confluence_get_page` with that pageId and `format: \"view\"` to get readable, server-rendered content (use `format: \"storage\"` for the raw source). Page retrieval and search are always advertised but return explicit configuration errors until Confluence is configured.\n" +
         "Alternatively, use `confluence_search` with a CQL query such as `text ~ \"<ISSUE-KEY>\"` to find pages that mention the issue.",
       inputSchema: {
         issueKey: z.string().min(1).describe("Issue key, e.g. 'ABC-123'"),

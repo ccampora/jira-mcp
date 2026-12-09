@@ -6,16 +6,17 @@ Built with TypeScript, the official MCP SDK, Axios, and Zod.
 
 **Data Center and Server deployments are no longer supported.** Remove legacy
 PAT, rotating-PAT, username, and password configuration. Both products use
-Atlassian account email/API-token Basic authentication; credentials are never
-inherited between products.
+Atlassian account email/API-token Basic authentication; Jira credentials are
+reused for Confluence only with an explicit opt-in.
 
 ## Features
 
 - 22 Jira tools for identity, search, bulk retrieval/creation/updates, comments,
   attachments, labels, transitions, projects, links, field metadata, and turning
   requirements into backlog items.
-- 8 optional Confluence tools for identity, spaces, CQL search, pages, footer
-  comments, and page creation/update.
+- Confluence page retrieval and CQL search are always discoverable, with explicit
+  configuration errors until connected. Six additional existing tools for identity,
+  spaces, title lookup, footer comments, and page creation/update require configuration.
 - Jira REST v3, enhanced JQL search, ADF rich text, and `accountId` identities.
 - Confluence v2 pages/spaces/footer comments and v1 identity/CQL APIs.
 - Bounded pagination and rate-limit retries, normalized errors, credential
@@ -105,7 +106,11 @@ API differences and operational migration considerations.
 
 ## Confluence Cloud Configuration
 
-Confluence is optional. Set all three values to enable it:
+The Confluence connection is optional. `confluence_get_page` and
+`confluence_search` are always advertised by MCP `tools/list`; without a
+connection their calls return `isError: true` and name the missing configuration.
+Set the URL and credentials below to connect (and expose the six other existing
+tools), or use the shared-token option that follows:
 
 ```dotenv
 CONFLUENCE_BASE_URL=https://example.atlassian.net/wiki
@@ -116,10 +121,75 @@ CONFLUENCE_CLOUD_API_TOKEN=<api-token>
 For scoped tokens, use
 `https://api.atlassian.com/ex/confluence/<cloudId>/wiki` with Confluence scopes.
 Keep `/wiki` in the base URL; do not append `/api/v2` or `/rest/api`.
-Confluence credentials must be explicit even when intentionally using the same
-account as Jira. A Jira-only token cannot access Confluence.
+By default, Confluence credentials must be explicit, even when intentionally
+using the same account as Jira. A Jira-only scoped token cannot access Confluence.
 
-Page bodies use storage-format XHTML, not Markdown or Jira ADF.
+### Reuse one Jira/Confluence token
+
+If the Jira account/token is authorized for both products, set
+`CONFLUENCE_USE_JIRA_CREDENTIALS=true` and omit **both**
+`CONFLUENCE_CLOUD_EMAIL` and `CONFLUENCE_CLOUD_API_TOKEN`. Keep the Confluence
+base URL explicit. For example, add these entries to the existing MCP server's
+`env` object (keeping its existing Jira credentials):
+
+```json
+{
+  "CONFLUENCE_USE_JIRA_CREDENTIALS": "true",
+  "CONFLUENCE_BASE_URL": "https://example.atlassian.net/wiki"
+}
+```
+
+Keep an existing working `JIRA_BASE_URL=https://example.atlassian.net` unchanged.
+Credential reuse does not require the API gateway or a cloud ID. For scoped
+tokens, use `https://api.atlassian.com/ex/jira/<cloudId>` for Jira and
+`https://api.atlassian.com/ex/confluence/<cloudId>/wiki` for Confluence instead.
+Find the site's `cloudId` at
+`https://example.atlassian.net/_edge/tenant_info`; Jira and Confluence on the
+same site share it. See [Atlassian's cloud ID instructions](https://support.atlassian.com/jira/kb/retrieve-my-atlassian-sites-cloud-id/).
+
+This setting defaults to `false` and accepts only `true` or `false`. A complete
+explicit Confluence credential pair always takes precedence; a partial or
+invalid pair fails validation rather than mixing credentials or falling back.
+There is no automatic access detection, credential probing, or destination
+inference. HTTP callers cannot enable this flag through a request header.
+
+In HTTP mode, reuse uses the **effective Jira credentials for that request**,
+including `X-Atlassian-Credentials` or paired Jira credential-header overrides.
+Explicit Confluence environment credentials or request overrides still take
+precedence. To preserve each caller's identity when sharing a token, do not set
+a shared Confluence credential pair on the server. With reuse disabled, existing
+separate-credential behavior is unchanged.
+
+Both clients reuse the same email/API-token authentication implementation.
+The account needs Confluence product access and
+permission to view the intended spaces/pages. Tokens must have the Confluence
+read scopes for the APIs used: v2 pages, v2 spaces (page metadata), and v1
+content/CQL search. See the [Confluence API scope reference](https://developer.atlassian.com/cloud/confluence/scopes-for-oauth-2-3LO-and-forge-apps/).
+Jira success or a missing tool in a cached catalog is not proof of Confluence
+authorization or denial.
+
+Page retrieval supports `format: "view"` (readable, server-rendered HTML) and
+`format: "storage"` (the default, raw XHTML), not Markdown or Jira ADF. Responses
+include `id`, `title`, `version`, `format`, `body`, and an absolute browser `url`;
+the existing relative `webui` field is preserved. If a gateway response omits
+site URL metadata, `url` is explicitly `null`, never a fabricated gateway UI URL.
+
+`confluence_search` accepts CQL and `limit` (default 25, maximum 100). It follows
+cursor or offset pages within that limit, rejects repeated/unsafe continuations,
+and returns page identities, titles, browser URLs and up to 500 characters of
+text excerpt from rendered content. `total` is the number returned, not the
+site-wide match count; `hasMore` indicates more results may exist. Unavailable
+excerpts/URLs are `null`; results only include content visible to the account.
+For pages only, include `type = page` in CQL. Neither read tool makes writes.
+Existing create/update tools are unchanged; this is not a server-wide read-only mode.
+
+Errors distinguish missing configuration, HTTP 401 authentication failures,
+HTTP 403 forbidden access, and HTTP 404 missing or permission-hidden resources.
+Partially supplied configuration fails validation explicitly at startup/request
+loading. Legacy `CONFLUENCE_PAT` is unsupported; migrate it manually using the
+Cloud settings above, never by copying a PAT into an API-token field.
+
+For the existing write tools:
 Before updating a page, fetch its current version and pass that version plus
 one. Updates replace the full body; conflicts are surfaced without replaying
 the write. Footer comments do not include inline comments. Author account IDs
@@ -134,8 +204,9 @@ may be returned instead of display names.
 | `JIRA_CLOUD_API_TOKEN` | Yes | Atlassian API token |
 | `JIRA_DEPLOYMENT` | No | Only `cloud`, which is the default |
 | `CONFLUENCE_BASE_URL` | With Confluence | HTTPS base URL ending in `/wiki` |
-| `CONFLUENCE_CLOUD_EMAIL` | With Confluence | Explicit Confluence account email |
-| `CONFLUENCE_CLOUD_API_TOKEN` | With Confluence | Token with Confluence access |
+| `CONFLUENCE_CLOUD_EMAIL` | Unless reusing Jira credentials | Explicit Confluence account email; supply with token |
+| `CONFLUENCE_CLOUD_API_TOKEN` | Unless reusing Jira credentials | Token with Confluence access; supply with email |
+| `CONFLUENCE_USE_JIRA_CREDENTIALS` | No | `true` to reuse effective Jira credentials when no explicit Confluence pair exists; default `false` |
 | `CONFLUENCE_DEPLOYMENT` | No | Only `cloud`, which is the default |
 | `JIRA_TIMEOUT_MS` | No | Request timeout; default `15000` |
 | `JIRA_TLS_REJECT_UNAUTHORIZED` | No | Must be `true`; default `true` |
@@ -179,10 +250,12 @@ be supplied as complete email/token pairs, even when environment credentials
 exist. Without environment credentials, send the credential pair on every MCP
 request, including initialization and tool discovery.
 
-Confluence tools must first be enabled with the environment
-`CONFLUENCE_BASE_URL`; a header alone does not register them. HTTP mode can
-start without credentials for health probes; MCP requests still require valid
-configuration.
+Page retrieval and search are always advertised. Other Confluence tools require
+the server environment `CONFLUENCE_BASE_URL`; a header alone does not enable
+them. HTTP mode can start without credentials for health probes; MCP requests
+still require valid configuration. When Confluence is configured, supply its
+credentials on every request or through its independent environment settings,
+unless the server opts in to reusing effective Jira credentials.
 
 ### Copilot Studio: single-header API key
 
@@ -224,13 +297,13 @@ separate credentials for the same product fail explicitly without fallback.
 Base URL override headers for either product are always rejected; use
 server-configured destinations.
 
-`X-Atlassian-Credentials` applies to Jira only. Confluence credentials are
-never automatically inherited: use `X-Confluence-Credentials` separately, or
-explicit server-side Confluence credentials. The MCP wizard has one API-key
-header, so a Jira connection alone does not also supply a separate Confluence
-credential. A manually customized connector can provide both headers; the
-same token may be entered explicitly for both only if it has the required
-Jira and Confluence scopes.
+`X-Atlassian-Credentials` configures Jira. By default Confluence credentials are
+not inherited: use `X-Confluence-Credentials` separately, or explicit server-side
+Confluence credentials. Alternatively, the server can set
+`CONFLUENCE_USE_JIRA_CREDENTIALS=true` with a Confluence base URL and no explicit
+Confluence pair to reuse that request's Jira identity. The token must have the
+required access to both products. This does not remove the separate
+`X-MCP-Access-Token` requirement or change the MCP wizard's one-header limitation.
 
 Use end-user connections for individual Jira identity. A shared maker
 connection executes as the credential owner. Test `get_current_user` to
@@ -344,12 +417,50 @@ Routes below assume a site base URL ending in `/wiki`.
 | `confluence_update_page` | `PUT /wiki/api/v2/pages/{id}` |
 
 Linked Confluence pages are not Jira issue fields. Call
-`get_issue_remote_links`, extract the page ID from a
-`/wiki/spaces/<key>/pages/<pageId>/...` or `viewpage.action?pageId=...` URL,
-then call `confluence_get_page`. Use `format: "view"` for rendered HTML or
-`"storage"` for storage-format XHTML.
+`get_issue_remote_links`, then pass the numeric page ID or the full
+`/wiki/spaces/<key>/pages/<pageId>/...` or `viewpage.action?pageId=...` URL
+as `pageId` to `confluence_get_page`. URLs are only parsed for IDs; requests
+always target the configured Confluence site, so use links for that site.
+Short `/x/...` links without IDs must be resolved through CQL search.
+Use `format: "view"` for rendered HTML or `"storage"` for storage-format XHTML.
+
+### Discover tools after building or changing configuration
+
+1. Run `npm run build` in the server checkout. The transport tests
+   (`node --import tsx --test test\transports.test.ts`) also compile and launch
+   the **built** server, initialize MCP, and call `tools/list`, verifying both
+   read-tool names with and without Confluence configuration.
+2. Ensure the existing connection launches this checkout's `dist\server.js`
+   (not an older release or another installed copy). Provide configuration
+   through your approved secret mechanism; this project does not edit MCP
+   connection settings automatically. Dotenv reads from the process working
+   directory, which may differ from the checkout when launched by a host.
+3. In the intended VS Code Copilot session, open the Command Palette
+   (`Ctrl+Shift+P`), run **MCP: List Servers**, and select this Jira server.
+   Choose **Stop Server**, then select it again and choose **Start Server**.
+   Copilot runtime servers require stop/start; **Restart Server** can affect
+   only an editor-managed connection. Check that the selected entry belongs to
+   the intended session/harness.
+4. Open the chat tool picker and enable `confluence_get_page` and
+   `confluence_search` if tool filtering is in use. Start a **new chat/session**
+   to discard an existing session's cached tool catalog. If still stale, run
+   **Developer: Reload Window**, reopen the server controls, and start it again.
+5. For HTTP, first rebuild/deploy and restart the actual hosted server process,
+   then stop/start the client connection and open a new chat. A local build
+   cannot change an already-deployed endpoint.
+
+See [VS Code MCP server controls](https://code.visualstudio.com/docs/agents/run/manage-mcp-servers).
+Tool discovery is not an authentication smoke test. Against an already-approved
+non-production connection, call `confluence_search` with `cql: "type = page"`
+and `limit: 1`, then retrieve a returned ID with `format: "view"` and `"storage"`.
+Do not publish content or change credentials to perform this check.
 
 ## VS Code MCP Configuration
+
+This example uses one unscoped token for Jira and Confluence on the same site.
+For Jira only, omit both `CONFLUENCE_*` entries. For separate Confluence
+credentials, omit the reuse flag and supply the explicit Confluence email/token
+pair through your host's secret mechanism instead.
 
 ```json
 {
@@ -359,9 +470,11 @@ then call `confluence_get_page`. Use `format: "view"` for rendered HTML or
       "command": "node",
       "args": ["${workspaceFolder}/dist/server.js"],
       "env": {
-        "JIRA_BASE_URL": "https://api.atlassian.com/ex/jira/<cloudId>",
+        "JIRA_BASE_URL": "https://example.atlassian.net",
         "JIRA_CLOUD_EMAIL": "jira-mcp@example.com",
-        "JIRA_CLOUD_API_TOKEN": "${input:jiraCloudToken}"
+        "JIRA_CLOUD_API_TOKEN": "${input:jiraCloudToken}",
+        "CONFLUENCE_BASE_URL": "https://example.atlassian.net/wiki",
+        "CONFLUENCE_USE_JIRA_CREDENTIALS": "true"
       }
     }
   },

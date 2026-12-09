@@ -27,8 +27,8 @@ import { registerCreateJiraStoryFromRequirementsTool } from "./create-story-from
 import { registerConfluenceTools } from "./confluence/index.js";
 
 /**
- * Registers every MCP tool exposed by this server. Confluence tools are only
- * registered when a ConfluenceClient is provided (CONFLUENCE_BASE_URL set).
+ * Registers every MCP tool exposed by this server. The two Confluence read
+ * tools remain discoverable even when their connection is not configured.
  */
 export function registerAllTools(
   server: McpServer,
@@ -61,8 +61,5 @@ export function registerAllTools(
   registerExecuteJqlTool(server, client);
   registerCreateJiraStoryFromRequirementsTool(server, client);
 
-  // Confluence tools (optional)
-  if (confluenceClient) {
-    registerConfluenceTools(server, confluenceClient);
-  }
+  registerConfluenceTools(server, confluenceClient);
 }

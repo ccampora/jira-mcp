@@ -77,7 +77,7 @@ test("requires HTTPS and strict TLS verification", () => {
   }), /JIRA_TLS_REJECT_UNAUTHORIZED must be true/);
 });
 
-test("Confluence never reuses Jira credentials", () => {
+test("Confluence does not reuse Jira credentials by default", () => {
   assert.throws(() => createConfluenceAuthProvider(loadConfig(cloudEnv)), /Confluence Cloud requires/);
   assert.throws(() => loadConfig({
     ...cloudEnv, CONFLUENCE_BASE_URL: "https://example.atlassian.net/wiki",
@@ -91,4 +91,25 @@ test("Confluence never reuses Jira credentials", () => {
   assert.equal(provider.getAuthHeader(),
     `Basic ${Buffer.from("wiki@example.com:placeholder-wiki-token").toString("base64")}`);
   assert.ok(!provider.getSensitiveValues().includes(CLOUD_TOKEN));
+});
+
+test("Confluence credential reuse is opt-in and explicit pairs take precedence", () => {
+  const config = loadConfig({
+    ...cloudEnv, CONFLUENCE_BASE_URL: "https://example.atlassian.net/wiki",
+    CONFLUENCE_USE_JIRA_CREDENTIALS: "true",
+  });
+  const provider = createConfluenceAuthProvider(config);
+  assert.equal(provider.getAuthHeader(), createAuthProvider(config).getAuthHeader());
+  assert.ok(provider.getSensitiveValues().includes(CLOUD_TOKEN));
+  const explicitConfig = loadConfig({
+    ...cloudEnv, CONFLUENCE_BASE_URL: config.CONFLUENCE_BASE_URL,
+    CONFLUENCE_USE_JIRA_CREDENTIALS: "true",
+    CONFLUENCE_CLOUD_EMAIL: "wiki@example.com",
+    CONFLUENCE_CLOUD_API_TOKEN: "placeholder-wiki-token",
+  });
+  assert.equal(createConfluenceAuthProvider(explicitConfig).getAuthHeader(),
+    `Basic ${Buffer.from("wiki@example.com:placeholder-wiki-token").toString("base64")}`);
+  assert.throws(() => createConfluenceAuthProvider({
+    ...config, CONFLUENCE_CLOUD_EMAIL: "wiki@example.com",
+  }), /together/);
 });

@@ -216,7 +216,7 @@ It is not an authentication, permission, or downstream connectivity check.
 
 ## 5. Optional Confluence access
 
-Confluence is enabled only when `CONFLUENCE_BASE_URL` is configured server-side:
+Confluence API access requires `CONFLUENCE_BASE_URL` configured server-side:
 
 ```dotenv
 CONFLUENCE_BASE_URL=https://example.atlassian.net/wiki
@@ -225,19 +225,30 @@ CONFLUENCE_BASE_URL=https://example.atlassian.net/wiki
 For scoped tokens use
 `https://api.atlassian.com/ex/confluence/<cloudId>/wiki`.
 
-Confluence needs its own explicit credentials:
+By default, Confluence needs its own explicit credentials:
 
 - `X-Confluence-Credentials: email,api-token`, or
 - the existing `CONFLUENCE_CLOUD_EMAIL` and `CONFLUENCE_CLOUD_API_TOKEN`
   server settings or separate credential headers.
 
-`X-Atlassian-Credentials` is Jira-only; it never silently supplies Confluence
-credentials. The standard MCP wizard configures one API-key header. To send
+To reuse the effective Jira email/token for each request instead, configure
+`CONFLUENCE_USE_JIRA_CREDENTIALS=true` on the server and omit both Confluence
+credential settings. The Confluence URL is still required. The flag defaults to
+`false` and cannot be enabled by a request header. A complete explicit Confluence
+pair always takes precedence; a partial pair fails rather than falling back.
+Reusing credentials does not require changing a working site-based Jira URL:
+use `https://example.atlassian.net` and `https://example.atlassian.net/wiki`
+with unscoped tokens. Only scoped tokens require the cloud ID gateway URLs.
+
+`X-Atlassian-Credentials` supplies Confluence credentials only through that
+explicit server-side opt-in; access is not auto-detected. The standard MCP wizard
+configures one API-key header. To send
 both combined headers, use an appropriately customized connector, or explicitly
 configure Confluence credentials server-side. A server-side Confluence account
 is shared even when Jira uses individual connections.
 
-The same email/token may be entered explicitly for both products only when
+Reuse does not remove the separate `X-MCP-Access-Token` requirement. The same
+email/token may be reused or entered explicitly for both products only when
 authorized for both; a Jira-only scoped token cannot access Confluence.
 Verify Confluence identity separately with `confluence_get_current_user`.
 
@@ -250,7 +261,7 @@ Verify Confluence identity separately with `confluence_get_current_user`.
 | HTTP 400 mentioning credentials | Enter `email,api-token`, use the exact header name, remove duplicate/conflicting credential headers, and configure server-side base URLs. |
 | Discovery works but API calls fail | Verify the actual token, expiry, account permissions, site URL, scoped/unscoped token routing, and any Atlassian organization restrictions. |
 | Wrong Jira identity | Inspect which connection the tool uses; a maker connection executes as its owner. Verify with `get_current_user`. |
-| Confluence tools missing | Set the Cloud `/wiki` base URL on the server; a request header alone does not register tools. |
+| Confluence tools missing | Restart/update the server and open a new session. Current builds always advertise page retrieval/search; other tools require the Cloud `/wiki` base URL. |
 
 When sharing diagnostics, include only sanitized response errors and correlation
 IDs. Do not share credential headers, cookies, raw request captures, or unredacted

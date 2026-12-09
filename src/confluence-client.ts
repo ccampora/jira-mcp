@@ -285,6 +285,7 @@ function parseRetryAfter(value: unknown): number | undefined {
  * and CQL search.
  */
 export class ConfluenceClient {
+  private readonly baseUrl: string;
   private readonly cloudV1: AxiosInstance;
   private readonly cloudV2: AxiosInstance;
   private readonly sensitiveValues: readonly string[];
@@ -309,6 +310,7 @@ export class ConfluenceClient {
       validateStatus: (status: number) => status >= 200 && status < 300,
     };
     const baseUrl = config.CONFLUENCE_BASE_URL.replace(/\/+$/, "");
+    this.baseUrl = baseUrl;
 
     this.cloudV1 = axios.create({
       ...commonOptions,
@@ -355,7 +357,15 @@ export class ConfluenceClient {
           continue;
         }
 
-        throw new ConfluenceApiError(message, axiosErr.response?.status, safeData);
+        const status = axiosErr.response?.status;
+        const guidance = status === 401
+          ? "Confluence authentication failed (HTTP 401). Check the configured Confluence email and API token."
+          : status === 403
+            ? "Confluence access forbidden (HTTP 403). Check Confluence product access, token scopes and space/page permissions; Jira access does not imply Confluence access."
+            : status === 404
+              ? "Confluence resource not found (HTTP 404). The page may be missing or hidden by permissions."
+              : `Confluence request failed${status ? ` (HTTP ${status})` : ""}.`;
+        throw new ConfluenceApiError(`${guidance} ${message}`, status, safeData);
       }
     }
   }
@@ -451,7 +461,7 @@ export class ConfluenceClient {
     return candidate.searchParams.get("cursor") ?? undefined;
   }
 
-  private extractV1Start(endpoint: string, nextLink: string): number | undefined {
+  private extractV1Continuation(endpoint: string, nextLink: string): { start?: number; cursor?: string } {
     const expected = new URL(`${this.getV1().defaults.baseURL}/${endpoint.replace(/^\/+/, "")}`);
     let candidate: URL;
     try {
@@ -468,11 +478,32 @@ export class ConfluenceClient {
     ) {
       throw apiError(`Confluence Cloud ${endpoint} returned an unsafe pagination link.`);
     }
+    const cursor = candidate.searchParams.get("cursor");
+    if (cursor) return { cursor };
     const start = candidate.searchParams.get("start");
-    if (start === null || !/^\d+$/.test(start)) {
+    if (start === null || !/^\d+$/.test(start) || !Number.isSafeInteger(Number(start))) {
       throw apiError(`Confluence Cloud ${endpoint} returned an invalid pagination offset.`);
     }
-    return Number(start);
+    return { start: Number(start) };
+  }
+
+  getPageUrl(content: ConfluenceContent, collectionBase?: string): string | null {
+    const webui = content._links?.webui;
+    if (webui && URL.canParse(webui)) {
+      const url = new URL(webui);
+      return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password
+        ? url.href : null;
+    }
+    const base = content._links?.base ?? collectionBase ?? this.baseUrl;
+    const baseUrl = new URL(base);
+    // Gateway API URLs are not browser page URLs; only use a site base supplied by Confluence.
+    if (baseUrl.hostname === "api.atlassian.com") return null;
+    if (webui) {
+      return webui.startsWith("/wiki/")
+        ? new URL(webui, baseUrl.origin).href
+        : `${base.replace(/\/+$/, "")}/${webui.replace(/^\/+/, "")}`;
+    }
+    return content.id ? `${base.replace(/\/+$/, "")}/pages/viewpage.action?pageId=${encodeURIComponent(content.id)}` : null;
   }
 
   private async getCloudSpaceById(spaceId: string | number): Promise<ConfluenceSpace | undefined> {
@@ -584,42 +615,49 @@ export class ConfluenceClient {
 
   async search(input: ConfluenceSearchInput): Promise<ConfluenceContentArray> {
     const requestedLimit = input.limit ?? 25;
-    if (!Number.isInteger(requestedLimit) || requestedLimit < 1) {
-      throw new Error("Confluence search limit must be a positive integer.");
+    if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 100) {
+      throw new Error("Confluence search limit must be an integer between 1 and 100.");
     }
     const expand = input.expand ?? ["space", "version"];
     const endpoint = "content/search";
     const collected: JsonObject[] = [];
-    let start = 0;
-    let firstResponse: JsonObject | undefined;
-    const visitedStarts = new Set<number>([start]);
+    let continuation: { start?: number; cursor?: string } = { start: 0 };
+    let lastResponse: JsonObject | undefined;
+    let collectionBase: string | undefined;
+    let hasMore = false;
+    const visited = new Set<string>([JSON.stringify(continuation)]);
 
     for (let page = 0; page < CLOUD_PAGE_LIMIT && collected.length < requestedLimit; page++) {
       const pageLimit = Math.min(CLOUD_PAGE_SIZE, requestedLimit - collected.length);
       const value = await this.cloudRequest(() =>
         this.getV1().get<unknown>(endpoint, {
-          params: { cql: input.cql, limit: pageLimit, start, expand: expand.join(",") },
+          params: { cql: input.cql, limit: pageLimit, ...continuation, expand: expand.join(",") },
         }),
       );
       const response = requireRecord(value, endpoint);
       const results = requireResults(value, endpoint);
-      firstResponse ??= response;
+      lastResponse = response;
+      collectionBase ??= stringValue(recordOrUndefined(response._links)?.base);
       collected.push(...results.slice(0, requestedLimit - collected.length));
       const nextLink = stringValue(recordOrUndefined(response._links)?.next);
-      if (collected.length >= requestedLimit || (!nextLink && results.length < pageLimit)) break;
-      const nextStart = nextLink
-        ? this.extractV1Start(endpoint, nextLink)
-        : start + results.length;
-      if (nextStart === undefined || visitedStarts.has(nextStart)) {
-        throw apiError(`Confluence Cloud ${endpoint} returned a repeated or missing pagination offset.`);
+      hasMore = Boolean(nextLink) || (!continuation.cursor && results.length >= pageLimit);
+      if (collected.length >= requestedLimit || !hasMore) break;
+      const next = nextLink
+        ? this.extractV1Continuation(endpoint, nextLink)
+        : { start: (continuation.start ?? 0) + results.length };
+      const key = JSON.stringify(next);
+      if (visited.has(key)) {
+        throw apiError(`Confluence Cloud ${endpoint} returned a repeated pagination offset or cursor.`);
       }
-      visitedStarts.add(nextStart);
-      start = nextStart;
+      visited.add(key);
+      continuation = next;
     }
-    if (collected.length < requestedLimit && visitedStarts.size >= CLOUD_PAGE_LIMIT) {
+    if (collected.length < requestedLimit && visited.size >= CLOUD_PAGE_LIMIT) {
       throw apiError(`Confluence Cloud ${endpoint} exceeded the ${CLOUD_PAGE_LIMIT}-page safety limit.`);
     }
-    return normalizedCollection(collected, firstResponse ?? { results: [] });
+    const result = normalizedCollection(collected, lastResponse ?? { results: [] });
+    result._links = { ...result._links, base: collectionBase };
+    return { ...result, hasMore };
   }
 
   async getSpaces(limit = 25): Promise<ConfluenceSpaceArray> {

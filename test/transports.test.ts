@@ -1,15 +1,20 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { test } from "node:test";
+import { before, test } from "node:test";
+import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-const serverEntry = path.resolve("src", "server.ts");
+const serverEntry = path.resolve("dist", "server.js");
 const httpAccessToken = "test_access_token_012345678901234567890123456789012345";
+
+before(async () => {
+  await promisify(execFile)(process.execPath, [path.resolve("node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.json"]);
+});
 
 function serverEnv(overrides: Record<string, string>): Record<string, string> {
   const env: Record<string, string> = {};
@@ -36,10 +41,13 @@ test("stdio starts with default and explicit Cloud configurations", async () => 
       JIRA_CLOUD_EMAIL: "stdio@example.com", JIRA_CLOUD_API_TOKEN: "placeholder-stdio-cloud-token",
       CONFLUENCE_DEPLOYMENT: "cloud", CONFLUENCE_BASE_URL: "https://example.atlassian.net/wiki",
       CONFLUENCE_CLOUD_EMAIL: "wiki@example.com", CONFLUENCE_CLOUD_API_TOKEN: "placeholder-wiki" },
+    { JIRA_BASE_URL: "https://example.atlassian.net",
+      JIRA_CLOUD_EMAIL: "stdio@example.com", JIRA_CLOUD_API_TOKEN: "placeholder-stdio-cloud-token",
+      CONFLUENCE_BASE_URL: "https://example.atlassian.net/wiki", CONFLUENCE_USE_JIRA_CREDENTIALS: "true" },
   ]) {
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: ["--import", "tsx", serverEntry],
+      args: [serverEntry],
       env: serverEnv(env),
       stderr: "pipe",
     });
@@ -51,8 +59,20 @@ test("stdio starts with default and explicit Cloud configurations", async () => 
       assert.ok(tools.some((tool) => tool.name === "search_issues"));
       assert.ok(!tools.some((tool) => tool.name === "import_test_execution"));
       assert.ok(tools.every((tool) => !tool.description?.includes("Data Center")));
+      assert.ok(tools.some((tool) => tool.name === "confluence_get_page"));
+      assert.ok(tools.some((tool) => tool.name === "confluence_search"));
       assert.equal(tools.filter((tool) => tool.name.startsWith("confluence_")).length,
-        env.CONFLUENCE_BASE_URL ? 8 : 0);
+        env.CONFLUENCE_BASE_URL ? 8 : 2);
+      if (!env.CONFLUENCE_BASE_URL) {
+        for (const [name, args] of [
+          ["confluence_get_page", { pageId: "123" }],
+          ["confluence_search", { cql: "type = page" }],
+        ] as const) {
+          const result = await client.callTool({ name, arguments: args });
+          assert.equal(result.isError, true);
+          assert.match(JSON.stringify(result.content), /Confluence is not configured/);
+        }
+      }
     } finally {
       await client.close();
     }
@@ -60,7 +80,7 @@ test("stdio starts with default and explicit Cloud configurations", async () => 
 });
 
 test("HTTP startup fails without an access token", async () => {
-  const child = spawn(process.execPath, ["--import", "tsx", serverEntry], {
+  const child = spawn(process.execPath, [serverEntry], {
     env: serverEnv({ MCP_TRANSPORT: "http" }),
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -77,7 +97,7 @@ test("HTTP health and MCP discovery work with request-scoped Cloud configuration
   const { port } = portServer.address() as AddressInfo;
   await new Promise<void>((resolve) => portServer.close(() => resolve()));
 
-  const child = spawn(process.execPath, ["--import", "tsx", serverEntry], {
+  const child = spawn(process.execPath, [serverEntry], {
     env: serverEnv({ MCP_TRANSPORT: "http", PORT: String(port), MCP_HTTP_ACCESS_TOKEN: httpAccessToken,
       JIRA_BASE_URL: "https://example.atlassian.net",
       JIRA_CLOUD_EMAIL: "shared@example.com", JIRA_CLOUD_API_TOKEN: "placeholder-shared-token",

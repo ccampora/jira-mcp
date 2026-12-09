@@ -12,7 +12,7 @@ export function registerGetIssueRemoteLinksTool(
     {
       title: "Get Issue Remote Links",
       description:
-        "Lists Jira Cloud v3 issue remote links, including linked Confluence pages and web links. Confluence is configured independently; URLs may contain page IDs in /pages/<ID>/ segments.",
+        "Lists Jira Cloud v3 issue remote links, including linked Confluence pages and web links. Pass a Confluence URL with ?pageId=<ID> or /spaces/{space}/pages/{id}/... directly to confluence_get_page as pageId. Confluence requires independent configuration and permissions.",
       inputSchema: {
         issueKey: z.string().min(1).describe("Issue key, e.g. 'ABC-123'"),
       },
