@@ -12,7 +12,7 @@ export function registerConfluenceGetSpacesTool(
     {
       title: "Confluence: Get Spaces",
       description:
-        "Lists visible Confluence Cloud spaces using cursor-paginated v2 results, up to the requested limit.",
+        "Lists visible Confluence spaces using Cloud v2 cursor pagination or Data Center REST v1 offset pagination, up to the requested limit (Data Center safety maximum 10,000).",
       inputSchema: {
         limit: z
           .number()

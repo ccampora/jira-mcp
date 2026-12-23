@@ -11,7 +11,7 @@ export function registerConfluenceCurrentUserTool(
     {
       title: "Confluence: Get Current User",
       description:
-        "Returns the Confluence Cloud user for the configured credentials. Users are identified by accountId; email may be private.",
+        "Returns the Confluence user for the configured Cloud or Data Center credentials. Cloud identifies users by accountId; Data Center uses username or userKey. Email may be private.",
       inputSchema: {},
     },
     async () => {
@@ -19,6 +19,8 @@ export function registerConfluenceCurrentUserTool(
         const user = await client.getCurrentUser();
         return jsonResult({
           ...(user.accountId ? { accountId: user.accountId } : {}),
+          ...(user.username ? { username: user.username } : {}),
+          ...(user.userKey ? { userKey: user.userKey } : {}),
           displayName: user.displayName,
           email: user.email,
         });

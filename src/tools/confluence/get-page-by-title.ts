@@ -12,7 +12,7 @@ export function registerConfluenceGetPageByTitleTool(
     {
       title: "Confluence: Get Page by Title",
       description:
-        "Finds a page by exact title within a space and returns its storage-format body. Cloud resolves spaceKey to a Cloud space ID and uses v2 pages.",
+        "Finds a page by exact title within a space and returns its storage-format body. Cloud resolves spaceKey to a space ID and uses v2 pages; Data Center queries REST v1 content by space key and title.",
       inputSchema: {
         spaceKey: z.string().min(1).describe("Space key, e.g. 'ENG'"),
         title: z.string().min(1).describe("Exact page title"),

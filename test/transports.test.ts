@@ -31,7 +31,7 @@ function serverEnv(overrides: Record<string, string>): Record<string, string> {
   };
 }
 
-test("stdio starts with default and explicit Cloud configurations", async () => {
+test("stdio starts with Cloud, Data Center, and mixed product configurations", async () => {
   for (const env of [
     { JIRA_BASE_URL: "https://example.atlassian.net",
       JIRA_CLOUD_EMAIL: "stdio@example.com", JIRA_CLOUD_API_TOKEN: "placeholder-stdio-cloud-token" },
@@ -44,6 +44,20 @@ test("stdio starts with default and explicit Cloud configurations", async () => 
     { JIRA_BASE_URL: "https://example.atlassian.net",
       JIRA_CLOUD_EMAIL: "stdio@example.com", JIRA_CLOUD_API_TOKEN: "placeholder-stdio-cloud-token",
       CONFLUENCE_BASE_URL: "https://example.atlassian.net/wiki", CONFLUENCE_USE_JIRA_CREDENTIALS: "true" },
+    { JIRA_DEPLOYMENT: "datacenter", JIRA_BASE_URL: "https://jira.example.com",
+      JIRA_PAT: "placeholder-stdio-pat" },
+    { JIRA_DEPLOYMENT: "datacenter", JIRA_BASE_URL: "https://jira.example.com",
+      JIRA_USERNAME: "stdio-user", JIRA_PASSWORD: "placeholder-password",
+      CONFLUENCE_DEPLOYMENT: "datacenter", CONFLUENCE_BASE_URL: "https://wiki.example.com/confluence",
+      CONFLUENCE_USE_JIRA_CREDENTIALS: "true" },
+    { JIRA_DEPLOYMENT: "datacenter", JIRA_BASE_URL: "https://jira.example.com",
+      JIRA_PATS: '["placeholder-first","placeholder-second"]',
+      CONFLUENCE_BASE_URL: "https://example.atlassian.net/wiki",
+      CONFLUENCE_CLOUD_EMAIL: "wiki@example.com", CONFLUENCE_CLOUD_API_TOKEN: "placeholder-wiki" },
+    { JIRA_BASE_URL: "https://example.atlassian.net",
+      JIRA_CLOUD_EMAIL: "stdio@example.com", JIRA_CLOUD_API_TOKEN: "placeholder-stdio-cloud-token",
+      CONFLUENCE_DEPLOYMENT: "datacenter", CONFLUENCE_BASE_URL: "https://wiki.example.com",
+      CONFLUENCE_PAT: "placeholder-wiki-pat" },
   ]) {
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -58,7 +72,7 @@ test("stdio starts with default and explicit Cloud configurations", async () => 
       assert.ok(tools.some((tool) => tool.name === "get_current_user"));
       assert.ok(tools.some((tool) => tool.name === "search_issues"));
       assert.ok(!tools.some((tool) => tool.name === "import_test_execution"));
-      assert.ok(tools.every((tool) => !tool.description?.includes("Data Center")));
+      assert.ok(tools.find((tool) => tool.name === "search_issues")?.inputSchema.properties?.startAt);
       assert.ok(tools.some((tool) => tool.name === "confluence_get_page"));
       assert.ok(tools.some((tool) => tool.name === "confluence_search"));
       assert.equal(tools.filter((tool) => tool.name.startsWith("confluence_")).length,
@@ -91,7 +105,8 @@ test("HTTP startup fails without an access token", async () => {
   assert.match(stderr, /MCP_HTTP_ACCESS_TOKEN/);
 });
 
-test("HTTP health and MCP discovery work with request-scoped Cloud configurations", async () => {
+for (const deployment of ["cloud", "datacenter"] as const) {
+test(`HTTP health and MCP discovery work with request-scoped ${deployment} configurations`, async () => {
   const portServer = createServer();
   await new Promise<void>((resolve) => portServer.listen(0, "127.0.0.1", resolve));
   const { port } = portServer.address() as AddressInfo;
@@ -99,10 +114,17 @@ test("HTTP health and MCP discovery work with request-scoped Cloud configuration
 
   const child = spawn(process.execPath, [serverEntry], {
     env: serverEnv({ MCP_TRANSPORT: "http", PORT: String(port), MCP_HTTP_ACCESS_TOKEN: httpAccessToken,
-      JIRA_BASE_URL: "https://example.atlassian.net",
-      JIRA_CLOUD_EMAIL: "shared@example.com", JIRA_CLOUD_API_TOKEN: "placeholder-shared-token",
-      CONFLUENCE_BASE_URL: "https://example.atlassian.net/wiki",
-      CONFLUENCE_CLOUD_EMAIL: "wiki@example.com", CONFLUENCE_CLOUD_API_TOKEN: "placeholder-wiki" }),
+      JIRA_DEPLOYMENT: deployment, CONFLUENCE_DEPLOYMENT: deployment,
+      ...(deployment === "cloud" ? {
+        JIRA_BASE_URL: "https://example.atlassian.net",
+        JIRA_CLOUD_EMAIL: "shared@example.com", JIRA_CLOUD_API_TOKEN: "placeholder-shared-token",
+        CONFLUENCE_BASE_URL: "https://example.atlassian.net/wiki",
+        CONFLUENCE_CLOUD_EMAIL: "wiki@example.com", CONFLUENCE_CLOUD_API_TOKEN: "placeholder-wiki",
+      } : {
+        JIRA_BASE_URL: "https://jira.example.com",
+        CONFLUENCE_BASE_URL: "https://wiki.example.com/confluence",
+      }),
+    }),
     stdio: ["ignore", "ignore", "pipe"],
   });
   let stderr = "";
@@ -134,7 +156,7 @@ test("HTTP health and MCP discovery work with request-scoped Cloud configuration
       });
       assert.equal(response.status, 401);
     }
-    for (const headers of [
+    const requestHeaders: Record<string, string>[] = deployment === "cloud" ? [
       { "X-Atlassian-Credentials": "http@example.com,placeholder-http-cloud-token",
         "X-Confluence-Credentials": "wiki@example.com,placeholder-wiki" },
       { "X-Jira-Cloud-Email": "http@example.com", "X-Jira-Cloud-Api-Token": "placeholder-http-cloud-token" },
@@ -142,7 +164,12 @@ test("HTTP health and MCP discovery work with request-scoped Cloud configuration
         "X-Jira-Cloud-Email": "http@example.com", "X-Jira-Cloud-Api-Token": "placeholder-http-cloud-token",
         "X-Confluence-Deployment": "cloud",
         "X-Confluence-Cloud-Email": "wiki@example.com", "X-Confluence-Cloud-Api-Token": "placeholder-wiki" },
-    ]) {
+    ] : [
+      { "X-Jira-Pat": "placeholder-alice", "X-Confluence-Pat": "placeholder-alice-wiki" },
+      { "X-Jira-Pat": "placeholder-bob", "X-Confluence-Pat": "placeholder-bob-wiki",
+        "X-Jira-Deployment": "datacenter", "X-Confluence-Deployment": "datacenter" },
+    ];
+    for (const headers of requestHeaders) {
       const client = new Client({ name: "http-config-test", version: "1" });
       try {
         await client.connect(new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`), {
@@ -157,13 +184,14 @@ test("HTTP health and MCP discovery work with request-scoped Cloud configuration
     }
     const rejected = await fetch(`${baseUrl}/mcp`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-MCP-Access-Token": httpAccessToken, "X-Jira-Deployment": "cloud",
-        "X-Jira-Pat": "invalid-cloud-secret" },
+      headers: { "Content-Type": "application/json", "X-MCP-Access-Token": httpAccessToken,
+        ...(deployment === "cloud" ? { "X-Jira-Pat": "invalid-cloud-secret" }
+          : { "X-Jira-Cloud-Api-Token": "invalid-cloud-secret" }) },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
     assert.equal(rejected.status, 400);
     const rejection = await rejected.text();
-    assert.match(rejection, /no longer supported/);
+    assert.match(rejection, /no longer supported|Cloud credential headers/);
     assert.ok(!rejection.includes("invalid-cloud-secret"));
     const malformed = await fetch(`${baseUrl}/mcp`, {
       method: "POST",
@@ -192,3 +220,4 @@ test("HTTP health and MCP discovery work with request-scoped Cloud configuration
     await exited;
   }
 });
+}

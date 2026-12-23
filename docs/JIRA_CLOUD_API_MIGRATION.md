@@ -15,19 +15,21 @@ to Cloud.
 
 ### Implementation status
 
-The server is now **Cloud-only for both Jira and Confluence**. Configure
-`JIRA_CLOUD_EMAIL` and `JIRA_CLOUD_API_TOKEN`; remove all Data Center
-credentials. Deployment selectors default to `cloud` and reject other values.
+The server supports **Cloud and Data Center for both Jira and Confluence**.
+Cloud remains the default. For Cloud configure `JIRA_CLOUD_EMAIL` and
+`JIRA_CLOUD_API_TOKEN` and remove that product's Data Center credentials.
+Select `datacenter` explicitly to retain an on-premises connection.
 See the [README configuration instructions](../README.md#jira-cloud-configuration).
 
 Implemented: Cloud API-token Basic auth, REST v3, enhanced JQL search with
 continuation tokens, ADF writes/readable tool output, `accountId` identity,
 project/comment pagination, bounded 429 backoff, and stdio/HTTP configuration.
-Data Center v2, PAT authentication/rotation, legacy password authentication,
-and the Data Center Xray Raven tool have been removed. Xray Cloud is not
-implemented; its API requires separate authentication.
+Data Center REST v2, PAT authentication/rotation, username/password authentication,
+wiki text and offset pagination are also supported. Xray-specific tools are not
+implemented; Xray Cloud requires separate authentication.
 
-Confluence also supports Cloud only, with explicit credentials; see the
+Confluence supports independently selected Cloud or Data Center connections;
+credential reuse is opt-in and requires matching deployment types. See the
 [Confluence configuration](../README.md#confluence-cloud-configuration).
 
 Still deployment responsibilities or future work: live site validation,
@@ -38,7 +40,7 @@ current implementation's remaining bugs.
 
 ## 2. Executive summary
 
-The migration is not a base URL change only. The Cloud-only implementation handles
+The migration is not a base URL change only. The Cloud implementation handles
 the API differences listed below. Production readiness still requires
 permissions, Cloud data mappings, live validation, and operational acceptance:
 
@@ -233,18 +235,19 @@ JIRA_TLS_REJECT_UNAUTHORIZED=true
 
 Migration behavior:
 
-- Remove `JIRA_PATS`, `JIRA_PAT`, `JIRA_USERNAME`, `JIRA_PASSWORD`, and all
-  equivalent legacy Confluence credentials. Their presence is rejected.
-- Both products support Cloud only, including when deployment selectors are
-  omitted. `datacenter` is rejected.
+- In Cloud mode remove `JIRA_PATS`, `JIRA_PAT`, `JIRA_USERNAME`, `JIRA_PASSWORD`,
+  and equivalent credentials for Confluence products selected as Cloud.
+- Both products default to Cloud. Explicit `datacenter` selects on-premises
+  APIs and requires Data Center credentials instead of Cloud credentials.
 - Cloud email/API-token credentials are required; no legacy username/password
   alias is accepted. Confluence can reuse Jira credentials only with
   `CONFLUENCE_USE_JIRA_CREDENTIALS=true` and an explicit Confluence base URL;
   otherwise it requires its own pair. Explicit Confluence pairs take precedence.
 - OAuth configuration is not implemented; section 5 describes a future option.
 - Never log tokens, authorization headers, OAuth codes, or refresh tokens.
-- HTTP mode supports `X-Jira-Deployment`, `X-Jira-Cloud-Email`, and
-  `X-Jira-Cloud-Api-Token` overrides. Cloud credential headers must be supplied
+- HTTP mode fixes deployment types server-side. An optional `X-Jira-Deployment`
+  must match that selection. `X-Jira-Cloud-Email` and
+  `X-Jira-Cloud-Api-Token` override Cloud credentials and must be supplied
   together. Put the endpoint behind an authenticated TLS gateway, never log
   those headers, and prefer centrally configured secrets where possible.
 
@@ -401,7 +404,9 @@ but PAT rotation must not be carried into Cloud mode.
 
 ### Confluence
 
-Confluence supports Cloud only with explicit email/API-token credentials.
+Confluence Cloud uses explicit email/API-token credentials or opt-in same-type
+Jira credential reuse. Data Center is selected independently with
+`CONFLUENCE_DEPLOYMENT=datacenter` and uses REST v1 and PAT/Basic credentials.
 `CONFLUENCE_DEPLOYMENT=cloud` is optional. Pages/spaces/footer comments use
 Cloud v2; CQL and current-user identity use v1. Configure and validate
 Confluence separately, or disable its tools during Jira cutover.

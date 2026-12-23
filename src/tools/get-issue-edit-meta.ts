@@ -12,7 +12,7 @@ export function registerGetIssueEditMetaTool(
     {
       title: "Get Issue Edit Metadata",
       description:
-        "Fetches editable fields using Jira Cloud v3, keyed by the site's real Jira field id " +
+        "Fetches editable fields, keyed by the site's real Jira field id " +
         "(e.g. 'customfield_12402'), including each field's display name, schema type, and (for option-backed fields) its " +
         "allowed values with option ids. Use this BEFORE guessing a customfield_NNNNN id for an app-specific field such as " +
         "Xray's Manual Test Steps repository (schema.custom will contain a string like " +

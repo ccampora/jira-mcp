@@ -9,7 +9,7 @@ export function registerUpdateIssueTool(server: McpServer, client: JiraClient): 
     {
       title: "Update Issue",
       description:
-        "Updates one Jira Cloud v3 issue. Supports arbitrary fields, label additions/removals, and customFieldOptions. Converts plain description/environment and textarea custom fields to ADF; use accountId for user fields and Cloud field/option IDs.",
+        "Updates one Jira issue. Supports arbitrary fields, label additions/removals, and customFieldOptions. Cloud converts plain rich text to ADF and uses accountId for users; Data Center preserves wiki text and uses name/key. Discover field/option IDs in the configured site.",
       inputSchema: {
         issueKey: z.string().min(1).describe("Issue key, e.g. 'ABC-123'"),
         fields: z

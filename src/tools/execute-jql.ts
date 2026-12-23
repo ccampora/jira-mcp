@@ -9,20 +9,21 @@ export function registerExecuteJqlTool(server: McpServer, client: JiraClient): v
     {
       title: "Execute Arbitrary JQL",
       description:
-        "Runs arbitrary JQL using Jira Cloud enhanced search and returns raw issue data for the requested fields. Rich-text fields are ADF; continue with nextPageToken when isLast is false.",
+        "Runs arbitrary JQL and returns raw issue data for the requested fields. Cloud uses ADF and nextPageToken; Data Center uses wiki text and startAt offsets.",
       inputSchema: {
         jql: z.string().min(1).describe("JQL query string"),
         maxResults: z.number().int().positive().max(1000).optional().describe("Default 50"),
         nextPageToken: z.string().min(1).optional().describe("Cloud only: continuation token from a previous search with the same JQL"),
+        startAt: z.number().int().nonnegative().optional().describe("Data Center only: offset (default 0)"),
         fields: z
           .array(z.string())
           .optional()
           .describe("Jira field names to return, e.g. ['summary','status','priority']"),
       },
     },
-    async ({ jql, maxResults, fields, nextPageToken }) => {
+    async ({ jql, maxResults, fields, nextPageToken, startAt }) => {
       try {
-        const result = await client.searchIssues({ jql, maxResults, fields, nextPageToken });
+        const result = await client.searchIssues({ jql, maxResults, fields, nextPageToken, startAt });
         return jsonResult(result);
       } catch (err) {
         return errorResult(err);

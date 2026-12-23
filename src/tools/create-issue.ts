@@ -9,7 +9,7 @@ export function registerCreateIssueTool(server: McpServer, client: JiraClient): 
     {
       title: "Create Issue",
       description:
-        "Creates an issue using Jira Cloud v3 and returns its key. Descriptions are converted to ADF. Supports customFieldOptions; discover field and option IDs in the configured site.",
+        "Creates an issue and returns its key. Descriptions use ADF in Cloud and wiki text in Data Center. Supports customFieldOptions; discover field and option IDs in the configured site.",
       inputSchema: {
         projectKey: z.string().min(1).describe("Project key, e.g. 'ABC'"),
         issueType: z.string().min(1).describe("Issue type name, e.g. 'Story', 'Task', 'Bug'"),

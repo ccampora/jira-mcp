@@ -9,7 +9,7 @@ export function registerTransitionIssueTool(server: McpServer, client: JiraClien
     {
       title: "Transition Issue",
       description:
-        "Moves an issue through its workflow using Jira Cloud v3. Use get_transitions first to discover valid transitionId values.",
+        "Moves an issue through its workflow. Use get_transitions first to discover valid transitionId values.",
       inputSchema: {
         issueKey: z.string().min(1).describe("Issue key, e.g. 'ABC-123'"),
         transitionId: z.string().min(1).describe("Transition ID (see get_transitions)"),

@@ -1,13 +1,14 @@
-# Jira and Confluence Cloud MCP Server
+# Jira and Confluence MCP Server
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server connecting
-**Jira Cloud** and optionally **Confluence Cloud** to MCP-compatible clients.
+**Jira Cloud or Data Center** and optionally **Confluence Cloud or Data Center** to MCP-compatible clients.
 Built with TypeScript, the official MCP SDK, Axios, and Zod.
 
-**Data Center and Server deployments are no longer supported.** Remove legacy
-PAT, rotating-PAT, username, and password configuration. Both products use
-Atlassian account email/API-token Basic authentication; Jira credentials are
-reused for Confluence only with an explicit opt-in.
+Cloud remains the default. Select `JIRA_DEPLOYMENT=datacenter` and/or
+`CONFLUENCE_DEPLOYMENT=datacenter` explicitly for on-premises deployments.
+Cloud uses email/API-token Basic authentication; Data Center uses PATs or
+username/password Basic authentication. Jira credentials are reused for
+Confluence only with an explicit opt-in and matching deployment types.
 
 ## Features
 
@@ -19,14 +20,16 @@ reused for Confluence only with an explicit opt-in.
   spaces, title lookup, footer comments, and page creation/update require configuration.
 - Jira REST v3, enhanced JQL search, ADF rich text, and `accountId` identities.
 - Confluence v2 pages/spaces/footer comments and v1 identity/CQL APIs.
+- Data Center Jira REST v2 with offset search, wiki text and username/key identities;
+  Confluence REST v1 content/spaces, CQL, comments and page writes.
 - Bounded pagination and rate-limit retries, normalized errors, credential
   redaction, and logging to stderr.
 - Stdio and stateless Streamable HTTP transports.
 
 ## Setup
 
-Requires Node.js >= 18 and a Jira Cloud account with the permissions and token
-scopes required by the tools you use.
+Requires Node.js >= 18 and a Jira account with the permissions (and, for Cloud,
+token scopes) required by the tools you use.
 
 ### Run a release without cloning
 
@@ -37,12 +40,15 @@ The archive includes the compiled server and production dependencies. Configure
 host's approved secret mechanism, then run `node dist/server.js` from the
 extracted directory. The default transport is stdio. Never commit credentials.
 
+The published v1.0.2 archive is Cloud-only. For restored Data Center support,
+build this source revision; do not use that older archive.
+
 ### Build from source
 
 ```powershell
 npm install
 Copy-Item .env.example .env
-# Edit .env with your Cloud URL and credentials.
+# Edit .env with your deployment type, URL and credentials.
 npm run build
 npm start
 ```
@@ -84,22 +90,60 @@ Tokens use Basic auth with email/token, not bearer PATs or account passwords.
 HTTPS and certificate verification are mandatory. OAuth 2.0 (3LO) is not
 implemented.
 
-`JIRA_DEPLOYMENT` and `CONFLUENCE_DEPLOYMENT` default to `cloud`. They may be
-omitted; explicit `cloud` remains accepted, but any other value is rejected.
+`JIRA_DEPLOYMENT` and `CONFLUENCE_DEPLOYMENT` default independently to `cloud`.
+Set either to `datacenter` for the corresponding on-premises product.
 
-### Breaking changes from Data Center
+## Data Center / on-premises configuration
 
-- `JIRA_PATS`, `JIRA_PAT`, `JIRA_USERNAME`, `JIRA_PASSWORD`, `CONFLUENCE_PAT`,
-  `CONFLUENCE_USERNAME`, and `CONFLUENCE_PASSWORD` are rejected if present.
-  Remove them from the process environment, host configuration, and `.env`.
-- `X-Jira-Pat` and `X-Confluence-Pat` HTTP headers are rejected.
-- There is no Confluence-to-Jira credential fallback or PAT rotation.
-- `import_test_execution` and the Data Center Xray Raven client are removed.
-  Xray Cloud uses a separate API and authentication model; it is not implemented.
-- The package and MCP server identity are now `jira-cloud-mcp-server`.
-  The executable remains `jira-mcp-server`.
-- Re-discover Cloud project, field, option, transition, and account IDs; do not
-  reuse Data Center IDs without verification.
+```dotenv
+JIRA_DEPLOYMENT=datacenter
+JIRA_BASE_URL=https://jira.example.com/jira
+JIRA_PAT=<personal-access-token>
+
+# Optional Confluence Data Center (context paths are supported):
+CONFLUENCE_DEPLOYMENT=datacenter
+CONFLUENCE_BASE_URL=https://wiki.example.com/confluence
+CONFLUENCE_PAT=<confluence-personal-access-token>
+```
+
+Remove Cloud email/token variables for products set to Data Center. Select
+exactly one Jira authentication method: `JIRA_PAT`, `JIRA_PATS` (a nonempty JSON
+array of PAT strings), or `JIRA_USERNAME` with `JIRA_PASSWORD`. Rotating PATs
+are used round-robin; a 429 cools down the affected token while other tokens
+remain available. Do not mix authentication methods or incomplete pairs.
+Confluence accepts `CONFLUENCE_PAT` or a complete `CONFLUENCE_USERNAME` /
+`CONFLUENCE_PASSWORD` pair.
+
+To share credentials, omit Confluence credentials and set
+`CONFLUENCE_USE_JIRA_CREDENTIALS=true`; both deployment selectors must match.
+There is no implicit credential fallback. Mixed Cloud/Data Center connections
+are supported with independent credentials.
+
+HTTPS is required. Prefer trusting your internal CA via `NODE_EXTRA_CA_CERTS`.
+`JIRA_TLS_REJECT_UNAUTHORIZED=false` is available only when all connected
+products are Data Center; it disables certificate verification and should not
+be used in production.
+
+Jira uses REST v2, wiki-text descriptions/comments and username/key identities.
+Search accepts `startAt`, returns an exact `total` and `isLast`, and collects
+server-capped pages up to `maxResults`. Continue at `startAt + issues.length`.
+Cloud-only `nextPageToken` is rejected in Data Center, and Cloud rejects
+`startAt`. Projects use `GET /project`; comments are collected with bounded
+offset pagination. Attachments, bulk operations, transitions, labels, links and
+edit metadata use the selected Jira API version.
+
+Use the existing stdio or authenticated HTTP transport. Base URLs and deployment
+types are fixed server-side in HTTP mode. `X-Jira-Pat` and `X-Confluence-Pat`
+can override the respective Data Center credentials per request, including a
+configured rotating pool or Basic pair. Cloud credential headers are not
+accepted for Data Center; PAT headers are not accepted for Cloud. The separate
+`X-MCP-Access-Token` remains required.
+
+The package/MCP identity remains `jira-cloud-mcp-server` for compatibility;
+the executable remains `jira-mcp-server`. Xray `import_test_execution` is not
+implemented in this build. Legacy end-of-life Jira/Confluence Server releases
+are not certified; validate against the customer's Data Center versions before
+deployment. Re-discover site-specific IDs rather than copying Cloud IDs.
 
 See the [migration assessment](docs/JIRA_CLOUD_API_MIGRATION.md) for historical
 API differences and operational migration considerations.
@@ -200,16 +244,20 @@ may be returned instead of display names.
 | Variable | Required | Description |
 | --- | --- | --- |
 | `JIRA_BASE_URL` | Yes | HTTPS site URL or scoped-token API gateway URL |
-| `JIRA_CLOUD_EMAIL` | Yes | Atlassian account email |
-| `JIRA_CLOUD_API_TOKEN` | Yes | Atlassian API token |
-| `JIRA_DEPLOYMENT` | No | Only `cloud`, which is the default |
-| `CONFLUENCE_BASE_URL` | With Confluence | HTTPS base URL ending in `/wiki` |
-| `CONFLUENCE_CLOUD_EMAIL` | Unless reusing Jira credentials | Explicit Confluence account email; supply with token |
-| `CONFLUENCE_CLOUD_API_TOKEN` | Unless reusing Jira credentials | Token with Confluence access; supply with email |
+| `JIRA_CLOUD_EMAIL` | Cloud | Atlassian account email |
+| `JIRA_CLOUD_API_TOKEN` | Cloud | Atlassian API token |
+| `JIRA_DEPLOYMENT` | No | `cloud` (default) or `datacenter` |
+| `JIRA_PAT` / `JIRA_PATS` | Data Center alternative | Single PAT or nonempty JSON array; do not mix |
+| `JIRA_USERNAME` / `JIRA_PASSWORD` | Data Center alternative | Complete Basic auth pair instead of PATs |
+| `CONFLUENCE_BASE_URL` | With Confluence | HTTPS base URL; Cloud requires `/wiki` |
+| `CONFLUENCE_CLOUD_EMAIL` | Cloud unless reusing Jira credentials | Explicit Confluence account email; supply with token |
+| `CONFLUENCE_CLOUD_API_TOKEN` | Cloud unless reusing Jira credentials | Token with Confluence access; supply with email |
+| `CONFLUENCE_PAT` | Data Center alternative | Explicit Confluence PAT |
+| `CONFLUENCE_USERNAME` / `CONFLUENCE_PASSWORD` | Data Center alternative | Complete Basic auth pair |
 | `CONFLUENCE_USE_JIRA_CREDENTIALS` | No | `true` to reuse effective Jira credentials when no explicit Confluence pair exists; default `false` |
-| `CONFLUENCE_DEPLOYMENT` | No | Only `cloud`, which is the default |
+| `CONFLUENCE_DEPLOYMENT` | No | `cloud` (default) or `datacenter` |
 | `JIRA_TIMEOUT_MS` | No | Request timeout; default `15000` |
-| `JIRA_TLS_REJECT_UNAUTHORIZED` | No | Must be `true`; default `true` |
+| `JIRA_TLS_REJECT_UNAUTHORIZED` | No | Default `true`; `false` permitted only for Data Center-only connections |
 | `LOG_LEVEL` | No | `debug`, `info`, `warn`, or `error`; default `info` |
 | `MCP_TRANSPORT` | No | `stdio` (default) or `http` |
 | `MCP_HTTP_ACCESS_TOKEN` | HTTP only | Required separate high-entropy base64url token, at least 43 characters |
@@ -241,7 +289,8 @@ Callers can override connections on every MCP request:
 | `X-Jira-Cloud-Api-Token` | API token; send with email header |
 | `X-Confluence-Cloud-Email` | Confluence email; send with token header |
 | `X-Confluence-Cloud-Api-Token` | Confluence token; send with email header |
-| `X-Jira-Deployment` / `X-Confluence-Deployment` | Optional; only `cloud` accepted |
+| `X-Jira-Deployment` / `X-Confluence-Deployment` | Optional; must match the server-side deployment |
+| `X-Jira-Pat` / `X-Confluence-Pat` | Per-request PAT; Data Center only |
 
 Jira and Confluence base URLs must be configured on the server. Requests containing
 `X-Jira-Base-Url` or `X-Confluence-Base-Url` are rejected, regardless of credential
@@ -332,7 +381,9 @@ URLs or tool arguments. The MCP access token is independent of Jira credentials.
 
 ## Jira Tools
 
-Routes are relative to `/rest/api/3`.
+Cloud routes below are relative to `/rest/api/3`. Data Center uses `/rest/api/2`,
+`POST /search` instead of `/search/jql`, and `GET /project` instead of
+`/project/search`.
 
 | Tool | REST call | Description |
 | --- | --- | --- |

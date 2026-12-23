@@ -31,18 +31,18 @@ function combinedCredentials(
 
 function headerValue(req: IncomingMessage, name: string): string | undefined {
   const value = req.headers[name];
-  return Array.isArray(value) ? value[0] : value;
+  const occurrences = req.rawHeaders?.filter((_, index) =>
+    index % 2 === 0 && req.rawHeaders[index].toLowerCase() === name).length ?? 1;
+  if (Array.isArray(value) || (value !== undefined && occurrences !== 1)) {
+    throw new Error(`${name} must be supplied exactly once.`);
+  }
+  return value;
 }
 
 export function loadRequestConfig(
   req: IncomingMessage,
   env: NodeJS.ProcessEnv = process.env,
 ): AppConfig {
-  for (const name of ["x-jira-pat", "x-confluence-pat"]) {
-    if (headerValue(req, name) !== undefined) {
-      throw new Error(`${name} is no longer supported; supply Cloud email/API-token headers.`);
-    }
-  }
   for (const product of ["jira", "confluence"]) {
     if (headerValue(req, `x-${product}-base-url`) !== undefined) {
       throw new Error("Base URL overrides are not allowed; configure server-side URLs.");
@@ -52,9 +52,34 @@ export function loadRequestConfig(
   const jiraCredentials = combinedCredentials(req, "x-atlassian-credentials");
   const confluenceCredentials = combinedCredentials(req, "x-confluence-credentials");
   for (const product of ["jira", "confluence"]) {
+    const prefix = product.toUpperCase();
+    const deployment = env[`${prefix}_DEPLOYMENT`] ?? "cloud";
+    const requestedDeployment = headerValue(req, `x-${product}-deployment`);
+    if (requestedDeployment !== undefined && requestedDeployment !== deployment) {
+      throw new Error(`${product} deployment is fixed server-side to ${deployment}.`);
+    }
     const credentials = product === "jira" ? jiraCredentials : confluenceCredentials;
     const email = headerValue(req, `x-${product}-cloud-email`);
     const token = headerValue(req, `x-${product}-cloud-api-token`);
+    const pat = headerValue(req, `x-${product}-pat`);
+    if (pat !== undefined) {
+      if (deployment !== "datacenter") {
+        throw new Error(`x-${product}-pat is no longer supported in Cloud mode; supply Cloud email/API-token headers.`);
+      }
+      if (credentials || email !== undefined || token !== undefined) {
+        throw new Error(`Supply either a ${product} PAT or Cloud credentials, not both.`);
+      }
+      if (!pat.trim() || /[\s\x00-\x1f\x7f]/.test(pat)) {
+        throw new Error(`x-${product}-pat must contain a nonempty PAT without whitespace.`);
+      }
+      overrides[`${prefix}_PAT`] = pat;
+      overrides[`${prefix}_USERNAME`] = undefined;
+      overrides[`${prefix}_PASSWORD`] = undefined;
+      if (product === "jira") overrides.JIRA_PATS = undefined;
+    }
+    if (deployment === "datacenter" && (credentials || email !== undefined || token !== undefined)) {
+      throw new Error(`Cloud credential headers require ${product} cloud deployment.`);
+    }
     if (credentials && (email !== undefined || token !== undefined)) {
       throw new Error(`Supply either combined credentials or separate ${product} credential headers, not both.`);
     }
@@ -64,7 +89,7 @@ export function loadRequestConfig(
     if ((email !== undefined) !== (token !== undefined)) {
       throw new Error(`X-${product}-Cloud-Email and X-${product}-Cloud-Api-Token must be supplied together`);
     }
-    for (const suffix of ["deployment", "cloud-email", "cloud-api-token"]) {
+    for (const suffix of ["cloud-email", "cloud-api-token"]) {
       const value = headerValue(req, `x-${product}-${suffix}`);
       if (value !== undefined) {
         overrides[`${product}-${suffix}`.replaceAll("-", "_").toUpperCase()] = value;

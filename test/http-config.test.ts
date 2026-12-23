@@ -202,3 +202,58 @@ test("combined credentials reject ambiguous sources and require fixed server-sid
     "x-confluence-credentials": "user@example.com,placeholder-secret",
   }), cloudEnv), /CONFLUENCE_BASE_URL must be configured/);
 });
+
+test("Data Center HTTP PAT overrides replace the entire credential method per request", () => {
+  const env = {
+    JIRA_DEPLOYMENT: "datacenter",
+    JIRA_BASE_URL: "https://jira.example.com",
+    JIRA_PATS: '["placeholder-shared-first","placeholder-shared-second"]',
+    CONFLUENCE_DEPLOYMENT: "datacenter",
+    CONFLUENCE_BASE_URL: "https://wiki.example.com/confluence",
+    CONFLUENCE_USE_JIRA_CREDENTIALS: "true",
+  };
+  for (const user of ["alice", "bob"]) {
+    const config = loadRequestConfig(request({ "x-jira-pat": `placeholder-${user}` }), env);
+    assert.equal(createAuthProvider(config).getAuthHeader(), `Bearer placeholder-${user}`);
+    assert.equal(createConfluenceAuthProvider(config).getAuthHeader(), `Bearer placeholder-${user}`);
+    assert.equal(config.JIRA_PATS, undefined);
+    assert.equal(config.JIRA_BASE_URL, env.JIRA_BASE_URL);
+  }
+  assert.deepEqual(loadRequestConfig(request({}), env).JIRA_PATS,
+    ["placeholder-shared-first", "placeholder-shared-second"]);
+  const separate = loadRequestConfig(request({ "x-confluence-pat": "placeholder-wiki" }), env);
+  assert.equal(createConfluenceAuthProvider(separate).getAuthHeader(), "Bearer placeholder-wiki");
+  const basic = loadRequestConfig(request({ "x-jira-pat": "placeholder-user" }), {
+    ...env, JIRA_PATS: undefined, JIRA_USERNAME: "shared", JIRA_PASSWORD: "placeholder-password",
+  });
+  assert.equal(createAuthProvider(basic).getAuthHeader(), "Bearer placeholder-user");
+  const headerOnly = loadRequestConfig(request({ "x-jira-pat": "placeholder-user" }), {
+    JIRA_DEPLOYMENT: "datacenter", JIRA_BASE_URL: env.JIRA_BASE_URL,
+  });
+  assert.equal(createAuthProvider(headerOnly).getAuthHeader(), "Bearer placeholder-user");
+});
+
+test("Data Center HTTP keeps deployments/destinations pinned and rejects invalid or mixed headers", () => {
+  const env = {
+    JIRA_DEPLOYMENT: "datacenter", JIRA_BASE_URL: "https://jira.example.com",
+    JIRA_PAT: "placeholder-shared",
+  };
+  for (const headers of [
+    { "x-jira-deployment": "cloud" },
+    { "x-jira-base-url": "https://other.example.com" },
+    { "x-confluence-base-url": "https://other.example.com" },
+    { "x-atlassian-credentials": "test@example.com,placeholder-token" },
+    { "x-jira-cloud-email": "test@example.com", "x-jira-cloud-api-token": "placeholder-token" },
+    { "x-jira-pat": "" },
+    { "x-jira-pat": "placeholder with spaces" },
+    { "x-jira-pat": ["placeholder-first", "placeholder-second"] },
+  ]) {
+    assert.throws(() => loadRequestConfig(request(headers), env));
+  }
+  assert.throws(() => loadRequestConfig({
+    headers: { "x-jira-pat": "placeholder-first, placeholder-second" },
+    rawHeaders: ["X-Jira-Pat", "placeholder-first", "X-Jira-Pat", "placeholder-second"],
+  } as IncomingMessage, env), /exactly once/);
+  assert.equal(loadRequestConfig(request({ "x-jira-deployment": "datacenter" }), env).JIRA_DEPLOYMENT,
+    "datacenter");
+});

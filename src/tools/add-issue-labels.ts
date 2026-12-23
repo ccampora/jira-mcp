@@ -9,7 +9,7 @@ export function registerAddIssueLabelsTool(server: McpServer, client: JiraClient
     {
       title: "Add Issue Labels",
       description:
-        "Adds one or more labels without removing existing labels, using Jira Cloud v3.",
+        "Adds one or more labels without removing existing labels.",
       inputSchema: {
         issueKey: z.string().min(1).describe("Issue key, e.g. 'ABC-123'"),
         labels: z

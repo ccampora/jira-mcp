@@ -1,6 +1,25 @@
 node_modules/
 dist/
 .env
+.env.*
+!.env.example
 *.log
 .DS_Store
 .deployment/
+
+# Customer-specific experiments must not depend on machine-local excludes.
+/poc/
+
+# Credentials, private keys, and deployment bundles.
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar

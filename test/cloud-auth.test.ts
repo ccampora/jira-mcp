@@ -49,7 +49,7 @@ test("rejects missing or invalid Cloud credentials without exposing secrets", ()
   }), /requires both/);
 });
 
-test("rejects legacy authentication rather than ignoring it or falling back", () => {
+test("Cloud rejects Data Center credentials rather than ignoring them or falling back", () => {
   for (const field of [
     "JIRA_PAT", "JIRA_PATS", "JIRA_USERNAME", "JIRA_PASSWORD",
     "CONFLUENCE_PAT", "CONFLUENCE_USERNAME", "CONFLUENCE_PASSWORD",
@@ -63,9 +63,7 @@ test("rejects legacy authentication rather than ignoring it or falling back", ()
         return true;
       });
   }
-  for (const field of ["JIRA_DEPLOYMENT", "CONFLUENCE_DEPLOYMENT"]) {
-    assert.throws(() => loadConfig({ ...cloudEnv, [field]: "datacenter" }), /cloud/);
-  }
+  assert.throws(() => loadConfig({ ...cloudEnv, JIRA_DEPLOYMENT: "datacenter" }), /cloud/);
 });
 
 test("requires HTTPS and strict TLS verification", () => {

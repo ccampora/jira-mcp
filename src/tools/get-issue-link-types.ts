@@ -7,7 +7,7 @@ export function registerGetIssueLinkTypesTool(server: McpServer, client: JiraCli
     "get_issue_link_types",
     {
       title: "Get Issue Link Types",
-      description: "Lists available issue link types using Jira Cloud v3, including inward/outward wording. Call before create_issue_link to discover a valid name.",
+      description: "Lists available issue link types, including inward/outward wording. Call before create_issue_link to discover a valid name.",
       inputSchema: {},
     },
     async () => {

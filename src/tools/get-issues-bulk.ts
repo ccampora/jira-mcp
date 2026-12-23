@@ -13,7 +13,7 @@ export function registerGetIssuesBulkTool(server: McpServer, client: JiraClient)
     {
       title: "Get Issues in Bulk",
       description:
-        "Fetches issues using a key-in JQL query through paginated Jira Cloud enhanced search.",
+        "Fetches issues using a key-in JQL query through paginated search for the configured Jira deployment.",
       inputSchema: {
         issueKeys: z
           .array(issueKeySchema)

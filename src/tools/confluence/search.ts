@@ -13,7 +13,7 @@ export function registerConfluenceSearchTool(
       title: "Confluence: Search (CQL)",
       annotations: { readOnlyHint: true },
       description:
-        "Read-only Confluence CQL search (not JQL), e.g. \"space = ENG AND type = page\". Returns identities, titles, canonical URLs and text excerpts, following bounded pagination up to limit (maximum 100). hasMore indicates incomplete results. Requires independent Confluence configuration.",
+        "Read-only Confluence Cloud or Data Center CQL search (not JQL), e.g. \"space = ENG AND type = page\". Returns identities, titles, canonical URLs and text excerpts, following bounded pagination up to limit (maximum 100). hasMore indicates incomplete results. Requires independent Confluence configuration.",
       inputSchema: {
         cql: z
           .string()
@@ -34,7 +34,7 @@ export function registerConfluenceSearchTool(
     async ({ cql, limit }) => {
       try {
         if (!client) {
-          throw new Error("Confluence is not configured. Set CONFLUENCE_BASE_URL and either CONFLUENCE_CLOUD_EMAIL with CONFLUENCE_CLOUD_API_TOKEN or CONFLUENCE_USE_JIRA_CREDENTIALS=true, then restart the MCP server.");
+          throw new Error("Confluence is not configured. Set CONFLUENCE_BASE_URL and either CONFLUENCE_CLOUD_EMAIL with CONFLUENCE_CLOUD_API_TOKEN or CONFLUENCE_USE_JIRA_CREDENTIALS=true, then restart the MCP server. For Data Center, set CONFLUENCE_DEPLOYMENT=datacenter and CONFLUENCE_PAT or CONFLUENCE_USERNAME with CONFLUENCE_PASSWORD; Jira credential reuse requires matching deployment types.");
         }
         const result = await client.search({ cql, limit, expand: ["space", "version", "body.view"] });
         const items = result.results.map((c) => ({

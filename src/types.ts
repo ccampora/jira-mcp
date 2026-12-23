@@ -1,10 +1,12 @@
 /**
- * Narrow, hand-picked TypeScript shapes for Jira Cloud (v3) responses this server consumes. These are
+ * Narrow, hand-picked TypeScript shapes for Jira Cloud (v3) and Data Center (v2) responses. These are
  * intentionally partial (Jira's real payloads are much larger) and use
  * optional fields defensively since payloads vary by endpoint and configuration.
  */
 
 export interface JiraUser {
+  name?: string;
+  key?: string;
   accountId?: string;
   accountType?: string;
   emailAddress?: string | null;

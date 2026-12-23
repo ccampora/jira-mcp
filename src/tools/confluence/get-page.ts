@@ -30,7 +30,7 @@ export function registerConfluenceGetPageTool(
       title: "Confluence: Get Page",
       annotations: { readOnlyHint: true },
       description:
-        "Reads a Confluence Cloud page by numeric ID or Jira remote-link URL, returning title, version, canonical URL and body. Use format 'view' for readable rendered HTML or 'storage' for raw XHTML. Requires independent Confluence configuration; supplied URLs are parsed, never fetched.",
+        "Reads a Confluence Cloud or Data Center page by numeric ID or Jira remote-link URL, returning title, version, canonical URL and body. Use format 'view' for readable rendered HTML or 'storage' for raw XHTML. Requires independent Confluence configuration; supplied URLs are parsed, never fetched.",
       inputSchema: {
         pageId: pageIdSchema.describe("Numeric page ID or full URL containing ?pageId=123456 or /spaces/ENG/pages/123456/...; reads from the configured Confluence site"),
         format: z
@@ -44,7 +44,7 @@ export function registerConfluenceGetPageTool(
     async ({ pageId, format }) => {
       try {
         if (!client) {
-          throw new Error("Confluence is not configured. Set CONFLUENCE_BASE_URL and either CONFLUENCE_CLOUD_EMAIL with CONFLUENCE_CLOUD_API_TOKEN or CONFLUENCE_USE_JIRA_CREDENTIALS=true, then restart the MCP server.");
+          throw new Error("Confluence is not configured. Set CONFLUENCE_BASE_URL and either CONFLUENCE_CLOUD_EMAIL with CONFLUENCE_CLOUD_API_TOKEN or CONFLUENCE_USE_JIRA_CREDENTIALS=true, then restart the MCP server. For Data Center, set CONFLUENCE_DEPLOYMENT=datacenter and CONFLUENCE_PAT or CONFLUENCE_USERNAME with CONFLUENCE_PASSWORD; Jira credential reuse requires matching deployment types.");
         }
         const rep = format ?? "storage";
         const expand = [`body.${rep}`, "version", "space", "history"];

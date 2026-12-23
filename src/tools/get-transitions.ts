@@ -9,7 +9,7 @@ export function registerGetTransitionsTool(server: McpServer, client: JiraClient
     {
       title: "Get Available Transitions",
       description:
-        "Lists available workflow transitions using Jira Cloud v3. Transition IDs are site-specific.",
+        "Lists available workflow transitions. Transition IDs are site-specific.",
       inputSchema: {
         issueKey: z.string().min(1).describe("Issue key, e.g. 'ABC-123'"),
       },

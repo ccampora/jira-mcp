@@ -10,8 +10,8 @@ export function registerGetIssueTool(server: McpServer, client: JiraClient): voi
     {
       title: "Get Issue",
       description:
-        "Fetches details for a single issue using Jira Cloud v3: summary, description, status, comments, labels, and assignee. Descriptions/comments include readable text and raw ADF.\n\n" +
-        "Confluence access: linked pages are NOT issue fields. Use REMOTE LINKS to discover them. Confluence Cloud requires explicit credentials or CONFLUENCE_USE_JIRA_CREDENTIALS=true; page IDs may occur in /wiki/spaces/<key>/pages/<ID>/... URLs. To read linked content, an agent should:\n" +
+        "Fetches details for a single issue: summary, description, status, comments, labels, and assignee. Descriptions/comments include readable text and raw bodies (ADF in Cloud, wiki text in Data Center).\n\n" +
+        "Confluence access: linked pages are NOT issue fields. Use REMOTE LINKS to discover them. Confluence requires explicit credentials or same-deployment CONFLUENCE_USE_JIRA_CREDENTIALS=true; page IDs may occur in /wiki/spaces/<key>/pages/<ID>/... URLs. To read linked content, an agent should:\n" +
         "  1. Call `get_issue_remote_links` with the same issueKey to list linked Confluence pages (each entry has a `url` like .../pages/viewpage.action?pageId=<ID>).\n" +
         "  2. Use the full Confluence URL or extract its numeric pageId.\n" +
         "  3. Call `confluence_get_page` with that pageId and `format: \"view\"` to get readable, server-rendered content (use `format: \"storage\"` for the raw source). Page retrieval and search are always advertised but return explicit configuration errors until Confluence is configured.\n" +

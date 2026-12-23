@@ -31,7 +31,7 @@ export function registerUpdateIssuesBulkTool(server: McpServer, client: JiraClie
     {
       title: "Update Issues in Bulk",
       description:
-        "Updates many Jira Cloud v3 issues with bounded concurrency. Supports customFieldOptions; discover field and option IDs in the configured site. Sends one PUT per issue while combining its changes. User fields require accountId; plain rich-text fields are converted to ADF.",
+        "Updates many Jira issues with bounded concurrency. Supports customFieldOptions; discover field and option IDs in the configured site. Sends one PUT per issue while combining its changes. Cloud uses accountId and ADF; Data Center uses name/key and wiki text.",
       inputSchema: {
         updates: z
           .array(updateIssueSchema)

@@ -8,7 +8,7 @@ export function registerCreateIssueLinkTool(server: McpServer, client: JiraClien
     "create_issue_link",
     {
       title: "Create Issue Link",
-      description: "Creates a link using Jira Cloud v3. Use get_issue_link_types to discover valid names (e.g. 'Relates', 'Blocks', 'Cloners'). For 'Relates' direction is symmetric. For 'Blocks' or 'Cloners', inwardIssue is the blocked or cloned issue and outwardIssue is the blocker or original; follow the inward/outward wording returned by get_issue_link_types.",
+      description: "Creates a Jira issue link. Use get_issue_link_types to discover valid names (e.g. 'Relates', 'Blocks', 'Cloners'). For 'Relates' direction is symmetric. For 'Blocks' or 'Cloners', inwardIssue is the blocked or cloned issue and outwardIssue is the blocker or original; follow the inward/outward wording returned by get_issue_link_types.",
       inputSchema: {
         linkType: z.string().min(1).describe("Link type name, e.g. 'Relates', 'Blocks'"),
         inwardIssueKey: z.string().min(1).describe("Inward issue key, e.g. 'ABC-123'"),

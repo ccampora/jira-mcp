@@ -8,7 +8,7 @@ export function registerServerInfoTool(server: McpServer, client: JiraClient): v
     {
       title: "Jira Server Info",
       description:
-        "Returns Jira Cloud site information using REST v3. Available fields such as deploymentType and version depend on the site.",
+        "Returns Jira site information using the configured deployment's API. Available fields such as deploymentType and version depend on the site.",
       inputSchema: {},
     },
     async () => {

@@ -12,7 +12,7 @@ export function registerConfluenceUpdatePageTool(
     {
       title: "Update Confluence Page",
       description:
-        "Updates a Confluence Cloud page using v2 pages. Fetch it first with confluence_get_page, then pass versionNumber = current version + 1. bodyStorage is full storage-format XHTML and replaces the entire body; version conflicts are surfaced.",
+        "Updates a Confluence page using Cloud v2 pages or Data Center REST v1 content. Fetch it first with confluence_get_page, then pass versionNumber = current version + 1. bodyStorage is full storage-format XHTML and replaces the entire body; version conflicts are surfaced.",
       inputSchema: {
         pageId: z.string().min(1),
         title: z.string().min(1),

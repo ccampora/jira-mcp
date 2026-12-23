@@ -12,7 +12,7 @@ export function registerConfluenceCreatePageTool(
     {
       title: "Create Confluence Page",
       description:
-        "Creates a Confluence Cloud page using v2 pages. bodyStorage must be storage-format XHTML. The space key is resolved to a space ID. Provide parentId to nest under a page.",
+        "Creates a Confluence page using Cloud v2 pages or Data Center REST v1 content. bodyStorage must be storage-format XHTML. Cloud resolves the space key to a space ID; Data Center uses the key directly. Provide parentId to nest under a page.",
       inputSchema: {
         spaceKey: z.string().min(1),
         title: z.string().min(1),

@@ -14,7 +14,7 @@ export function registerAddAttachmentTool(server: McpServer, client: JiraClient)
     "add_attachment",
     {
       title: "Add Attachment",
-      description: "Uploads a base64-encoded file to a Jira Cloud issue (POST /rest/api/3/issue/{key}/attachments).",
+      description: "Uploads a base64-encoded file to a Jira issue using the configured deployment's attachment API.",
       inputSchema: {
         issueKey: z.string().min(1).describe("Issue key, e.g. 'NFS-1234'"),
         filename: z.string().min(1).refine(

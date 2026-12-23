@@ -29,7 +29,7 @@ export function registerCreateIssuesBulkTool(server: McpServer, client: JiraClie
     {
       title: "Create Issues in Bulk",
       description:
-        "Creates issues through the Jira Cloud v3 native bulk endpoint, at most 50 per request. Descriptions are converted to ADF. Supports customFieldOptions; discover field and option IDs in the configured site.",
+        "Creates issues through the native bulk endpoint, at most 50 per request. Descriptions use ADF in Cloud and wiki text in Data Center. Supports customFieldOptions; discover field and option IDs in the configured site.",
       inputSchema: {
         issues: z.array(createIssueSchema).min(1).max(1000).describe("Issues to create"),
       },

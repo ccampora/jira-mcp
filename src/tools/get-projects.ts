@@ -7,7 +7,7 @@ export function registerGetProjectsTool(server: McpServer, client: JiraClient): 
     "get_projects",
     {
       title: "Get Projects",
-      description: "Lists visible projects using paginated Jira Cloud v3 project search (safety limit: 10000 projects).",
+      description: "Lists visible projects using Cloud project search or the Data Center project collection (safety limit: 10000 projects).",
       inputSchema: {},
     },
     async () => {

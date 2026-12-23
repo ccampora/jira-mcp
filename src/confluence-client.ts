@@ -1,6 +1,6 @@
 import axios, { AxiosInstance, AxiosError, isAxiosError } from "axios";
 import https from "node:https";
-import type { AuthProvider } from "./auth.js";
+import type { AuthLease, AuthProvider } from "./auth.js";
 import type { AppConfig } from "./config.js";
 import { logger } from "./logger.js";
 import type {
@@ -17,6 +17,10 @@ const CLOUD_PAGE_LIMIT = 1_000;
 const CLOUD_PAGE_SIZE = 100;
 const CLOUD_429_RETRIES = 3;
 const CLOUD_MAX_RETRY_DELAY_MS = 5_000;
+const DC_ITEM_LIMIT = 10_000;
+const DC_PAGE_LIMIT = 1_000;
+const DC_PAGE_SIZE = 100;
+const DC_MAX_RETRY_WAIT_MS = 60_000;
 
 /**
  * Error raised for any non-2xx response (or network failure) from the
@@ -164,6 +168,19 @@ function normalizedSpace(value: unknown): ConfluenceSpace | undefined {
   };
 }
 
+function normalizedDataCenterUser(value: unknown): ConfluenceUser | undefined {
+  const raw = recordOrUndefined(value);
+  const user = normalizedUser(raw);
+  if (!raw || !user) return undefined;
+  return {
+    ...user,
+    username: stringValue(raw.username),
+    userKey: stringValue(raw.userKey),
+    emailAddress: stringValue(raw.emailAddress),
+    email: user.email ?? stringValue(raw.emailAddress),
+  };
+}
+
 function requireCloudSpace(value: unknown, endpoint: string): ConfluenceSpace {
   const space = normalizedSpace(value);
   if (!space || space.id === undefined || !space.key) {
@@ -267,20 +284,20 @@ function normalizedCollection(
   };
 }
 
-function parseRetryAfter(value: unknown): number | undefined {
+function parseRetryAfter(value: unknown, maximumMs = CLOUD_MAX_RETRY_DELAY_MS): number | undefined {
   if (typeof value !== "string" && typeof value !== "number") return undefined;
   const raw = String(value).trim();
   const seconds = Number(raw);
   if (raw && Number.isFinite(seconds)) {
-    return Math.max(0, Math.min(CLOUD_MAX_RETRY_DELAY_MS, seconds * 1_000));
+    return Math.max(0, Math.min(maximumMs, seconds * 1_000));
   }
   const timestamp = Date.parse(raw);
   if (!Number.isFinite(timestamp)) return undefined;
-  return Math.max(0, Math.min(CLOUD_MAX_RETRY_DELAY_MS, timestamp - Date.now()));
+  return Math.max(0, Math.min(maximumMs, timestamp - Date.now()));
 }
 
 /**
- * Thin, typed wrapper around the Confluence Cloud REST API used by the MCP tools.
+ * Thin, typed wrapper around the Confluence Cloud and Data Center REST APIs.
  * Cloud v2 serves pages, spaces and footer comments; v1 serves the current user
  * and CQL search.
  */
@@ -289,6 +306,8 @@ export class ConfluenceClient {
   private readonly cloudV1: AxiosInstance;
   private readonly cloudV2: AxiosInstance;
   private readonly sensitiveValues: readonly string[];
+  private readonly dataCenter: boolean;
+  private readonly authLeases = new WeakMap<object, AuthLease>();
 
   constructor(config: AppConfig, authProvider: AuthProvider) {
     if (!config.CONFLUENCE_BASE_URL) {
@@ -296,6 +315,7 @@ export class ConfluenceClient {
     }
 
     this.sensitiveValues = [...authProvider.getSensitiveValues()].filter(Boolean);
+    this.dataCenter = config.CONFLUENCE_DEPLOYMENT === "datacenter";
 
     const commonOptions = {
       timeout: config.JIRA_TIMEOUT_MS,
@@ -315,6 +335,7 @@ export class ConfluenceClient {
     this.cloudV1 = axios.create({
       ...commonOptions,
       baseURL: `${baseUrl}/rest/api`,
+      ...(this.dataCenter ? { maxRedirects: 0 } : {}),
     });
     this.cloudV2 = axios.create({
       ...commonOptions,
@@ -323,6 +344,14 @@ export class ConfluenceClient {
     for (const client of [this.cloudV1, this.cloudV2]) {
       client.interceptors.request.use((req) => {
         logger.debug(`-> ${req.method?.toUpperCase()} ${this.redact(req.url ?? "")}`);
+        return req;
+      });
+    }
+    if (this.dataCenter) {
+      this.cloudV1.interceptors.request.use(async (req) => {
+        const lease = await authProvider.acquireAuth();
+        req.headers.set("Authorization", lease.header);
+        this.authLeases.set(req, lease);
         return req;
       });
     }
@@ -345,13 +374,25 @@ export class ConfluenceClient {
         const message = this.redact(extractConfluenceErrorMessage(axiosErr));
         const responseData = axiosErr.response?.data;
         const safeData = this.redactUnknown(responseData) as ConfluenceErrorResponse | undefined;
-        logger.error(`Confluence Cloud API error: ${message}`, {
+        logger.error(`Confluence ${this.dataCenter ? "Data Center" : "Cloud"} API error: ${message}`, {
           status: axiosErr.response?.status,
           url: this.redact(axiosErr.config?.url ?? ""),
         });
+        if (this.dataCenter && axiosErr.response?.status === 429) {
+          const cooldown = parseRetryAfter(axiosErr.response.headers?.["retry-after"], Infinity);
+          if (axiosErr.config) this.authLeases.get(axiosErr.config)?.markRateLimited(cooldown ?? 1_000);
+          if (cooldown !== undefined && cooldown > DC_MAX_RETRY_WAIT_MS) {
+            throw new ConfluenceApiError(
+              `Confluence Data Center rate limited (HTTP 429). Retry-After exceeds the ${DC_MAX_RETRY_WAIT_MS}ms safety wait bound; no retry was attempted. ${message}`,
+              429,
+              safeData,
+            );
+          }
+        }
 
         if (axiosErr.response?.status === 429 && attempt < CLOUD_429_RETRIES) {
-          const retryAfter = parseRetryAfter(axiosErr.response.headers?.["retry-after"]);
+          const retryAfter = parseRetryAfter(axiosErr.response.headers?.["retry-after"],
+            this.dataCenter ? DC_MAX_RETRY_WAIT_MS : CLOUD_MAX_RETRY_DELAY_MS);
           const fallback = Math.random() * Math.min(1_000, 100 * 2 ** attempt);
           await new Promise((resolve) => setTimeout(resolve, retryAfter ?? fallback));
           continue;
@@ -359,9 +400,13 @@ export class ConfluenceClient {
 
         const status = axiosErr.response?.status;
         const guidance = status === 401
-          ? "Confluence authentication failed (HTTP 401). Check the configured Confluence email and API token."
+          ? this.dataCenter
+            ? "Confluence authentication failed (HTTP 401). Check CONFLUENCE_PAT or username and password (CONFLUENCE_USERNAME and CONFLUENCE_PASSWORD)."
+            : "Confluence authentication failed (HTTP 401). Check the configured Confluence email and API token."
           : status === 403
-            ? "Confluence access forbidden (HTTP 403). Check Confluence product access, token scopes and space/page permissions; Jira access does not imply Confluence access."
+            ? this.dataCenter
+              ? "Confluence access forbidden (HTTP 403). Check Confluence access and space/page permissions for the configured PAT or user; Jira access does not imply Confluence access."
+              : "Confluence access forbidden (HTTP 403). Check Confluence product access, token scopes and space/page permissions; Jira access does not imply Confluence access."
             : status === 404
               ? "Confluence resource not found (HTTP 404). The page may be missing or hidden by permissions."
               : `Confluence request failed${status ? ` (HTTP ${status})` : ""}.`;
@@ -385,6 +430,113 @@ export class ConfluenceClient {
 
   private getV2(): AxiosInstance {
     return this.cloudV2;
+  }
+
+  private dataCenterRecord(value: unknown, endpoint: string): JsonObject {
+    if (!isRecord(value)) {
+      throw apiError(`Invalid JSON object returned by Confluence Data Center ${endpoint}.`);
+    }
+    return value;
+  }
+
+  private dataCenterContent(value: unknown, endpoint: string, comment = false): ConfluenceContent {
+    const raw = this.dataCenterRecord(value, endpoint);
+    if (!stringValue(raw.id) || (!comment && !stringValue(raw.title))) {
+      throw apiError(`Invalid content returned by Confluence Data Center ${endpoint}.`);
+    }
+    const content = normalizedContent(raw);
+    const version = recordOrUndefined(raw.version);
+    const history = recordOrUndefined(raw.history);
+    if (content.version && version?.by) content.version.by = normalizedDataCenterUser(version.by);
+    if (content.history && history?.createdBy) {
+      content.history.createdBy = normalizedDataCenterUser(history.createdBy);
+    }
+    return content;
+  }
+
+  private dataCenterOffset(endpoint: string, nextLink: string): number {
+    const expected = new URL(`${this.getV1().defaults.baseURL}/${endpoint}`);
+    let candidate: URL;
+    try {
+      candidate = new URL(nextLink, expected);
+    } catch {
+      throw apiError(`Confluence Data Center ${endpoint} returned an invalid pagination link.`);
+    }
+    // Data Center may omit its context path in _links.next. Never request that
+    // URL: only copy a validated offset into the original, fixed endpoint.
+    if (
+      candidate.origin !== expected.origin
+      || (candidate.pathname !== expected.pathname && candidate.pathname !== `/rest/api/${endpoint}`)
+      || candidate.username || candidate.password || candidate.hash
+    ) {
+      throw apiError(`Confluence Data Center ${endpoint} returned an unsafe pagination link.`);
+    }
+    const offsets = candidate.searchParams.getAll("start");
+    const start = offsets[0];
+    if (offsets.length !== 1 || !/^\d+$/.test(start) || !Number.isSafeInteger(Number(start))) {
+      throw apiError(`Confluence Data Center ${endpoint} returned an invalid pagination offset.`);
+    }
+    return Number(start);
+  }
+
+  private async dataCenterCollection(
+    endpoint: string,
+    params: Record<string, string | number>,
+    maximumItems: number,
+    stopAtMaximum: boolean,
+  ): Promise<{ results: JsonObject[]; base?: string; hasMore: boolean }> {
+    const results: JsonObject[] = [];
+    let start = 0;
+    let base: string | undefined;
+    for (let page = 0; page < DC_PAGE_LIMIT; page++) {
+      const limit = Math.min(DC_PAGE_SIZE, maximumItems - results.length);
+      const value = await this.cloudRequest(() => this.getV1().get<unknown>(endpoint, {
+        params: { ...params, start, limit },
+      }));
+      const response = this.dataCenterRecord(value, endpoint);
+      if (!Array.isArray(response.results) || !response.results.every(isRecord)) {
+        throw apiError(`Invalid results collection returned by Confluence Data Center ${endpoint}.`);
+      }
+      const entries = response.results as JsonObject[];
+      const links = recordOrUndefined(response._links);
+      base ??= stringValue(links?.base);
+      const nextLink = stringValue(links?.next);
+      if (links?.next !== undefined && typeof links.next !== "string") {
+        throw apiError(`Confluence Data Center ${endpoint} returned an invalid pagination link.`);
+      }
+      const nextStart = nextLink ? this.dataCenterOffset(endpoint, nextLink) : undefined;
+      if (nextStart !== undefined && nextStart <= start) {
+        throw apiError(`Confluence Data Center ${endpoint} returned a repeated or non-increasing pagination offset.`);
+      }
+      if (!stopAtMaximum && results.length + entries.length > maximumItems) {
+        throw apiError(`Confluence Data Center ${endpoint} exceeded the ${DC_ITEM_LIMIT}-item safety limit.`);
+      }
+      results.push(...entries.slice(0, maximumItems - results.length));
+      const hasMore = nextStart !== undefined;
+      if (stopAtMaximum && results.length >= maximumItems) return { results, base, hasMore };
+      if (!hasMore) return { results, base, hasMore: false };
+      if (results.length >= maximumItems) {
+        throw apiError(`Confluence Data Center ${endpoint} exceeded the ${DC_ITEM_LIMIT}-item safety limit.`);
+      }
+      start = nextStart;
+    }
+    throw apiError(`Confluence Data Center ${endpoint} exceeded the ${DC_PAGE_LIMIT}-page safety limit.`);
+  }
+
+  private async dataCenterContents(
+    endpoint: string,
+    params: Record<string, string | number>,
+    maximumItems = DC_ITEM_LIMIT,
+    stopAtMaximum = false,
+    comment = false,
+  ): Promise<ConfluenceContentArray> {
+    const collection = await this.dataCenterCollection(endpoint, params, maximumItems, stopAtMaximum);
+    return {
+      results: collection.results.map((entry) => this.dataCenterContent(entry, endpoint, comment)),
+      size: collection.results.length,
+      hasMore: collection.hasMore,
+      _links: { base: collection.base },
+    };
   }
 
   private async getV2Collection(
@@ -499,6 +651,10 @@ export class ConfluenceClient {
     // Gateway API URLs are not browser page URLs; only use a site base supplied by Confluence.
     if (baseUrl.hostname === "api.atlassian.com") return null;
     if (webui) {
+      if (this.dataCenter && !webui.startsWith("//")
+        && webui.startsWith(`${baseUrl.pathname.replace(/\/+$/, "")}/`)) {
+        return new URL(webui, baseUrl.origin).href;
+      }
       return webui.startsWith("/wiki/")
         ? new URL(webui, baseUrl.origin).href
         : `${base.replace(/\/+$/, "")}/${webui.replace(/^\/+/, "")}`;
@@ -549,6 +705,13 @@ export class ConfluenceClient {
     const value = await this.cloudRequest(() =>
       this.getV1().get<unknown>("/user/current"),
     );
+    if (this.dataCenter) {
+      const user = normalizedDataCenterUser(this.dataCenterRecord(value, "/user/current"));
+      if (!user?.username && !user?.userKey && !user?.accountId && user?.type !== "anonymous") {
+        throw apiError("Invalid current-user response returned by Confluence Data Center /user/current.");
+      }
+      return user;
+    }
     const user = normalizedUser(requireRecord(value, "/user/current"));
     if (!user?.accountId) {
       throw apiError("Invalid current-user response returned by Confluence Cloud /user/current.");
@@ -557,6 +720,14 @@ export class ConfluenceClient {
   }
 
   async getPage(input: GetPageInput): Promise<ConfluenceContent> {
+    if (this.dataCenter) {
+      const endpoint = `content/${encodeURIComponent(input.pageId)}`;
+      const expand = input.expand ?? ["body.storage", "version", "space", "history"];
+      const value = await this.cloudRequest(() => this.getV1().get<unknown>(endpoint, {
+        params: { expand: expand.join(",") },
+      }));
+      return this.dataCenterContent(value, endpoint);
+    }
     const bodyFormat = input.expand?.some((part) => part === "body.view") ? "view" : "storage";
     const endpoint = `pages/${encodeURIComponent(input.pageId)}`;
     const value = await this.cloudRequest(() =>
@@ -572,6 +743,12 @@ export class ConfluenceClient {
   }
 
   async getPageByTitle(input: GetPageByTitleInput): Promise<ConfluenceContentArray> {
+    if (this.dataCenter) {
+      return this.dataCenterContents("content", {
+        type: "page", spaceKey: input.spaceKey, title: input.title,
+        expand: (input.expand ?? ["body.storage", "version", "space"]).join(","),
+      });
+    }
     const spaces = await this.getCloudSpacesByKey(input.spaceKey);
     const space = spaces.find((entry) => entry.id !== undefined);
     if (space?.id === undefined || space.id === "") return { results: [], size: 0 };
@@ -593,10 +770,33 @@ export class ConfluenceClient {
   }
 
   async createPage(input: CreatePageInput): Promise<ConfluenceContent> {
+    if (this.dataCenter) {
+      const value = await this.cloudRequest(() => this.getV1().post<unknown>("content", {
+        type: "page",
+        title: input.title,
+        space: { key: input.spaceKey },
+        ...(input.parentId ? { ancestors: [{ id: input.parentId }] } : {}),
+        body: { storage: { value: input.bodyStorage, representation: "storage" } },
+      }));
+      return this.dataCenterContent(value, "content");
+    }
     return this.createCloudPage(input);
   }
 
   async updatePage(input: UpdatePageInput): Promise<ConfluenceContent> {
+    if (this.dataCenter) {
+      const endpoint = `content/${encodeURIComponent(input.pageId)}`;
+      const value = await this.cloudRequest(() => this.getV1().put<unknown>(endpoint, {
+        type: "page",
+        title: input.title,
+        version: {
+          number: input.versionNumber,
+          ...(input.versionMessage ? { message: input.versionMessage } : {}),
+        },
+        body: { storage: { value: input.bodyStorage, representation: "storage" } },
+      }));
+      return this.dataCenterContent(value, endpoint);
+    }
     const endpoint = `pages/${encodeURIComponent(input.pageId)}`;
     const responseValue = await this.cloudRequest(() =>
       this.getV2().put<unknown>(endpoint, {
@@ -617,6 +817,11 @@ export class ConfluenceClient {
     const requestedLimit = input.limit ?? 25;
     if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 100) {
       throw new Error("Confluence search limit must be an integer between 1 and 100.");
+    }
+    if (this.dataCenter) {
+      return this.dataCenterContents("content/search", {
+        cql: input.cql, expand: (input.expand ?? ["space", "version"]).join(","),
+      }, requestedLimit, true, true);
     }
     const expand = input.expand ?? ["space", "version"];
     const endpoint = "content/search";
@@ -664,12 +869,28 @@ export class ConfluenceClient {
     if (!Number.isInteger(limit) || limit < 1) {
       throw new Error("Confluence spaces limit must be a positive integer.");
     }
+    if (this.dataCenter) {
+      const collection = await this.dataCenterCollection("space", {}, Math.min(limit, DC_ITEM_LIMIT), true);
+      const spaces = collection.results.map((entry) => {
+        const space = normalizedSpace(entry);
+        if (!space?.key) throw apiError("Invalid space returned by Confluence Data Center space.");
+        return space;
+      });
+      return { results: spaces, size: spaces.length };
+    }
     const results = await this.getV2Collection("spaces", {}, limit, true);
     const spaces = results.map((space) => requireCloudSpace(space, "spaces"));
     return { results: spaces, size: spaces.length };
   }
 
   async getPageComments(pageId: string): Promise<ConfluenceContentArray> {
+    if (this.dataCenter) {
+      return this.dataCenterContents(
+        `content/${encodeURIComponent(pageId)}/child/comment`,
+        { expand: "body.storage,version" },
+        DC_ITEM_LIMIT, false, true,
+      );
+    }
     const endpoint = `pages/${encodeURIComponent(pageId)}/footer-comments`;
     const comments = await this.getV2Collection(
       endpoint,

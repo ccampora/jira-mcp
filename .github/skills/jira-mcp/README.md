@@ -38,8 +38,9 @@ MCP and Confluence activation keywords.
 ## Scope and maintenance
 
 The skill covers this repository's 22 Jira and 8 optional Confluence tools,
-for Jira Cloud and Confluence Cloud only. Deploy the matching server version;
-Data Center deployments and legacy PAT/password credentials are not supported.
+for Jira and Confluence Cloud or Data Center. Cloud is the default; select
+Data Center explicitly and use its PAT or username/password configuration.
+Deploy a matching source build; the published v1.0.2 archive is Cloud-only.
 Always follow the actual connected server's advertised tool schemas.
 
 Examples are templates, not live-site validation. Recheck project keys, issue

@@ -1,13 +1,14 @@
 ---
 name: jira-mcp
-description: "Use when searching Jira with JQL, reading or updating issues, creating stories from requirements, adding comments or attachments, managing labels and issue links, discovering workflow transitions or custom fields, or reading and updating linked Confluence pages through the Jira MCP tools. Covers Jira and Confluence Cloud, pagination, bulk partial failures, safe writes, and practical JQL examples."
+description: "Use when searching Jira with JQL, reading or updating issues, creating stories from requirements, adding comments or attachments, managing labels and issue links, discovering workflow transitions or custom fields, or reading and updating linked Confluence pages through the Jira MCP tools. Covers Jira and Confluence Cloud and Data Center, pagination, bulk partial failures, safe writes, and practical JQL examples."
 ---
 
 # Jira and Confluence MCP
 
 Use the connected MCP tools to answer questions from live Jira and Confluence
 data. This skill supplies workflows, not credentials, permissions, or new tools.
-This server supports Cloud only, not Data Center or Server deployments.
+This server supports Cloud (default) and explicitly configured Data Center
+deployments. Jira and Confluence may use different deployment types.
 Tool schemas advertised by the connected server are authoritative. Tool names
 below are logical names; a host may display them with a server prefix.
 
@@ -23,7 +24,8 @@ below are logical names; a host may display them with a server prefix.
    `currentUser()` means the account authenticated to MCP, not necessarily the
    person chatting. Verify Confluence separately with its current-user tool.
    `CONFLUENCE_USE_JIRA_CREDENTIALS=true` opts in to reusing effective Jira
-   credentials only when no explicit Confluence pair is configured; it does not
+   credentials only with matching deployment types and no explicit Confluence
+   credentials configured; it does not
    grant Confluence permissions or require switching a working site URL.
 4. Read before writing. Discover actual fields, option IDs, transitions, and
    link types rather than guessing. IDs may differ between Cloud sites.
@@ -48,11 +50,11 @@ describe this repository; check live schemas for the deployed version.
 
 | Tool | Inputs and purpose |
 | --- | --- |
-| `get_current_user` | No inputs. Verify the authenticated Jira identity. Cloud includes `accountId`. |
+| `get_current_user` | No inputs. Verify the authenticated Jira identity. Cloud includes `accountId`; Data Center includes `name`/`key`. |
 | `server_info` | No inputs. Site/deployment diagnostics; not a permission check. |
 | `get_projects` | No inputs. Discover visible project keys and names. |
-| `search_issues` | `jql`, optional `maxResults` and Cloud `nextPageToken`. Compact issue summaries for lists. |
-| `execute_jql` | `jql`, optional `fields`, `maxResults`, Cloud `nextPageToken`. Raw issue fields for analysis. |
+| `search_issues` | `jql`, optional `maxResults`, Cloud `nextPageToken` or Data Center `startAt`. Compact issue summaries for lists. |
+| `execute_jql` | `jql`, optional `fields`, `maxResults`, Cloud `nextPageToken` or Data Center `startAt`. Raw issue fields for analysis. |
 | `get_issue` | `issueKey`. Read the issue's summary, description, status, labels, comments and assignee. |
 | `get_issues_bulk` | `issueKeys`, optional `fields`. Retrieve known keys together; inspect `missingIssueKeys`. |
 | `get_issue_comments` | `issueKey`. Retrieve comments; prefer this over assuming the issue's embedded comment list is complete. |
@@ -104,7 +106,9 @@ must have a verified schema and their result must be read back.
 4. Cloud search returns `isLast` and may return `nextPageToken`; it need not
    return an exact `total`. Continue with the same tool, JQL and fields, passing
    the returned token until complete or the user-requested limit is reached.
-   Do not fabricate a token or add a `startAt` input these tools do not expose.
+   Data Center returns an exact `total` and `startAt`; continue at
+   `startAt + issues.length`. Never use Cloud tokens in Data Center or offsets
+   in Cloud, and never fabricate continuation values.
 5. Deduplicate by issue key and reject repeated continuation tokens. If more
    pages exist but there is no usable continuation, report the incomplete result.
 6. Report the query, returned count, completeness, and permission limitations.

@@ -182,6 +182,7 @@ export interface SearchIssuesInput {
   maxResults?: number;
   fields?: string[];
   nextPageToken?: string;
+  startAt?: number;
 }
 
 export interface LinkIssuesInput {
@@ -199,19 +200,21 @@ export interface AddAttachmentInput {
 }
 
 /**
- * Thin, typed wrapper around Jira Cloud (v3) used by all
+ * Thin, typed wrapper around Jira Cloud (v3) and Data Center (v2) used by all
  * MCP tools. Centralizes auth header injection, timeouts, and error
  * normalization so individual tools stay simple.
  */
 export class JiraClient {
   private readonly http: AxiosInstance;
   private readonly sensitiveValues: readonly string[];
-  private readonly jiraV3BaseUrl: string;
+  readonly deployment: AppConfig["JIRA_DEPLOYMENT"];
+  private readonly perTokenCooldown: boolean;
   private cloudCooldownUntil = 0;
 
   constructor(config: AppConfig, authProvider: AuthProvider) {
     this.sensitiveValues = authProvider.getSensitiveValues();
-    this.jiraV3BaseUrl = `${config.JIRA_BASE_URL}/rest/api/3`;
+    this.deployment = config.JIRA_DEPLOYMENT;
+    this.perTokenCooldown = this.deployment === "datacenter" && !!config.JIRA_PATS?.length;
     const createHttp = (basePath: string): AxiosInstance => {
       const instance = axios.create({
         baseURL: `${config.JIRA_BASE_URL}${basePath}`,
@@ -244,7 +247,7 @@ export class JiraClient {
       return instance;
     };
 
-    this.http = createHttp("/rest/api/3");
+    this.http = createHttp(`/rest/api/${this.deployment === "cloud" ? "3" : "2"}`);
   }
 
   private async request<T>(fn: () => Promise<{ data: T }>): Promise<T> {
@@ -261,10 +264,9 @@ export class JiraClient {
             const retryAfterMs = retryAfter === undefined
               ? Math.ceil(1000 * 2 ** rateLimitRetries * (1 + Math.random()))
               : parseRetryAfter(retryAfter);
-            this.cloudCooldownUntil = Math.max(
-              this.cloudCooldownUntil,
-              Date.now() + retryAfterMs,
-            );
+            if (!this.perTokenCooldown) {
+              this.cloudCooldownUntil = Math.max(this.cloudCooldownUntil, Date.now() + retryAfterMs);
+            }
             (axiosErr.config as AuthenticatedRequestConfig | undefined)?.[AUTH_LEASE]
               ?.markRateLimited(retryAfterMs);
             if (rateLimitRetries < MAX_RATE_LIMIT_RETRIES) {
@@ -311,7 +313,13 @@ export class JiraClient {
     const fields =
       input.fields ??
       ["summary", "status", "assignee", "reporter", "created", "updated"];
-    return this.searchCloudIssues({ ...input, fields });
+    if (this.deployment === "cloud") {
+      if (input.startAt !== undefined) {
+        throw new JiraApiError("Cloud search uses nextPageToken, not startAt");
+      }
+      return this.searchCloudIssues({ ...input, fields });
+    }
+    return this.searchDataCenterIssues({ ...input, fields });
   }
 
   async getIssuesBulk(issueKeys: string[], fields?: string[]): Promise<JiraSearchResult> {
@@ -320,11 +328,49 @@ export class JiraClient {
       "summary", "description", "status", "labels", "assignee", "reporter",
       "created", "updated", "issuetype", "project",
     ];
-    return this.searchCloudIssues({
+    return this.searchIssues({
       jql: `key in (${escapedKeys.join(",")})`,
       maxResults: issueKeys.length,
       fields: requestedFields,
     });
+  }
+
+  private async searchDataCenterIssues(input: SearchIssuesInput): Promise<JiraSearchResult> {
+    if (input.nextPageToken !== undefined) {
+      throw new JiraApiError("Data Center search uses startAt, not nextPageToken");
+    }
+    const limit = input.maxResults ?? 50;
+    const startAt = input.startAt ?? 0;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000
+      || !Number.isSafeInteger(startAt) || startAt < 0) {
+      throw new JiraApiError("Data Center search requires maxResults between 1 and 1000 and a nonnegative startAt");
+    }
+    const issues: JiraIssue[] = [];
+    for (let pageNumber = 0; pageNumber < MAX_CLOUD_PAGES; pageNumber++) {
+      const offset = startAt + issues.length;
+      const page = await this.request(() =>
+        this.http.post<JiraSearchResult>("/search", {
+          jql: input.jql, startAt: offset, maxResults: limit - issues.length, fields: input.fields,
+        }),
+      );
+      const total = page.total;
+      if (page.startAt !== offset || !Array.isArray(page.issues)
+        || typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) {
+        throw new JiraApiError("Jira Data Center search returned an invalid page");
+      }
+      issues.push(...page.issues);
+      if (issues.length > limit) {
+        throw new JiraApiError("Jira Data Center search returned more issues than the requested limit");
+      }
+      const isLast = startAt + issues.length >= total;
+      if (isLast || issues.length === limit) {
+        return { startAt, maxResults: limit, total, issues, isLast };
+      }
+      if (!page.issues.length) {
+        throw new JiraApiError("Jira Data Center search returned an empty page before the reported total");
+      }
+    }
+    throw new JiraApiError(`Jira Data Center search exceeded the ${MAX_CLOUD_PAGES}-page safety limit`);
   }
 
   private async searchCloudIssues(input: SearchIssuesInput): Promise<JiraSearchResult> {
@@ -380,7 +426,7 @@ export class JiraClient {
   }
 
   private richText(text: string) {
-    return textToAdf(text);
+    return this.deployment === "cloud" ? textToAdf(text) : text;
   }
 
   async getIssue(issueKey: string): Promise<JiraIssue> {
@@ -548,12 +594,12 @@ export class JiraClient {
       ...customFieldOptionFields(input.customFieldOptions),
     };
     for (const field of ["description", "environment"]) {
-      if (typeof fields[field] === "string") fields[field] = textToAdf(fields[field]);
+      if (typeof fields[field] === "string") fields[field] = this.richText(fields[field]);
     }
     const customStrings = Object.keys(fields).filter(
       (key) => key.startsWith("customfield_") && typeof fields[key] === "string",
     );
-    if (customStrings.length) {
+    if (this.deployment === "cloud" && customStrings.length) {
       const metadata = await this.getIssueEditMeta(input.issueKey);
       for (const key of customStrings) {
         if (metadata.fields[key]?.schema?.custom ===
@@ -622,6 +668,7 @@ export class JiraClient {
   }
 
   async getIssueComments(issueKey: string): Promise<{ comments: JiraComment[]; total: number }> {
+    const deploymentName = this.deployment === "cloud" ? "Cloud" : "Data Center";
     const comments: JiraComment[] = [];
     let startAt = 0;
     for (let pageNumber = 0; pageNumber < MAX_CLOUD_PAGES; pageNumber++) {
@@ -632,22 +679,29 @@ export class JiraClient {
         ),
       );
       if (page.startAt !== undefined && page.startAt !== startAt) {
-        throw new JiraApiError("Jira Cloud returned an unexpected comment page offset");
+        throw new JiraApiError(`Jira ${deploymentName} returned an unexpected comment page offset`);
       }
       comments.push(...page.comments);
       if (comments.length > MAX_CLOUD_COLLECTION_ITEMS) {
-        throw new JiraApiError(`Cloud comments exceeded the ${MAX_CLOUD_COLLECTION_ITEMS}-item safety limit`);
+        throw new JiraApiError(`${deploymentName} comments exceeded the ${MAX_CLOUD_COLLECTION_ITEMS}-item safety limit`);
       }
       if (comments.length >= page.total) return { comments, total: page.total };
       if (!page.comments.length) {
-        throw new JiraApiError("Jira Cloud returned an empty comment page before the reported total");
+        throw new JiraApiError(`Jira ${deploymentName} returned an empty comment page before the reported total`);
       }
       startAt += page.comments.length;
     }
-    throw new JiraApiError(`Cloud comments exceeded the ${MAX_CLOUD_PAGES}-page safety limit`);
+    throw new JiraApiError(`${deploymentName} comments exceeded the ${MAX_CLOUD_PAGES}-page safety limit`);
   }
 
   async getProjects(): Promise<JiraProject[]> {
+    if (this.deployment === "datacenter") {
+      const projects = await this.request(() => this.http.get<JiraProject[]>("/project"));
+      if (!Array.isArray(projects) || projects.length > MAX_CLOUD_COLLECTION_ITEMS) {
+        throw new JiraApiError("Jira Data Center returned an invalid or oversized project collection");
+      }
+      return projects;
+    }
     const projects: JiraProject[] = [];
     let startAt = 0;
     for (let pageNumber = 0; pageNumber < MAX_CLOUD_PAGES; pageNumber++) {

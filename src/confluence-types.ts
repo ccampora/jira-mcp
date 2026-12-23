@@ -1,5 +1,5 @@
 /**
- * Narrow, hand-picked shapes for the Confluence Cloud REST API responses
+ * Narrow, hand-picked shapes for the Confluence Cloud and Data Center REST API responses
  * consumed by this server.
  */
 
@@ -10,6 +10,9 @@ export interface ConfluenceUser {
   displayName?: string;
   publicName?: string;
   email?: string;
+  username?: string;
+  userKey?: string;
+  emailAddress?: string;
 }
 
 export interface ConfluenceVersion {

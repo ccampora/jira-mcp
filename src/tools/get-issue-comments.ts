@@ -9,7 +9,7 @@ export function registerGetIssueCommentsTool(server: McpServer, client: JiraClie
     "get_issue_comments",
     {
       title: "Get Issue Comments",
-      description: "Lists paginated Jira Cloud v3 issue comments, including readable text plus raw ADF.",
+      description:       "Lists paginated Jira issue comments, including readable text and raw bodies (ADF in Cloud, wiki text in Data Center).",
       inputSchema: {
         issueKey: z.string().min(1).describe("Issue key, e.g. 'ABC-123'"),
       },

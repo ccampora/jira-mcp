@@ -45,7 +45,10 @@ async function main() {
     console.log(`  - ${tool.name}`);
   }
 
-  const hasCreds = !!process.env.JIRA_CLOUD_EMAIL && !!process.env.JIRA_CLOUD_API_TOKEN;
+  const hasCreds = process.env.JIRA_DEPLOYMENT === "datacenter"
+    ? !!process.env.JIRA_PAT || !!process.env.JIRA_PATS
+      || (!!process.env.JIRA_USERNAME && !!process.env.JIRA_PASSWORD)
+    : !!process.env.JIRA_CLOUD_EMAIL && !!process.env.JIRA_CLOUD_API_TOKEN;
   if (!hasCreds) {
     console.log(
       "\nNo credentials for the configured Jira deployment found - skipping live API calls.",
